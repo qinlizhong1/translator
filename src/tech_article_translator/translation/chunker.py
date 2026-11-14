@@ -40,7 +40,16 @@ class Chunker:
         self.list_codec = ListCodec()
 
     def build_chunks(self, doc: ParsedDocument, article_id: str) -> list[TranslationChunk]:
-        top_nodes = doc.top_level_nodes
+        return self.build_chunks_for_nodes(doc, article_id, doc.top_level_nodes)
+
+    def build_chunks_for_nodes(
+        self,
+        doc: ParsedDocument,
+        article_id: str,
+        nodes: list[DocumentNode],
+    ) -> list[TranslationChunk]:
+        """Chunk an explicit subset of top-level nodes (single-node retranslation)."""
+        top_nodes = nodes
         children_by_parent: dict[str, list[DocumentNode]] = defaultdict(list)
         for node in doc.nodes:
             if node.parent_id:

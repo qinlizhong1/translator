@@ -1,0 +1,309 @@
+"""Service facade between UI pages and the Phase 2 backend.
+
+Pages never touch storage or the engine directly — everything goes through
+AppService methods submitted onto the AsyncBridge.
+"""
+
+import uuid
+from dataclasses import dataclass
+
+from tech_article_translator.core.config import ChunkConfig, EngineConfig
+from tech_article_translator.models import (
+    Article,
+    NodeTranslationStatus,
+    compute_content_hash,
+)
+from tech_article_translator.models.task import (
+    TranslationTaskRecord,
+    TranslationTaskStatus,
+)
+from tech_article_translator.parsers import MarkdownParser
+from tech_article_translator.storage.database import Database
+from tech_article_translator.storage.repositories.article_repo import ArticleRepository
+from tech_article_translator.storage.repositories.chunk_repo import ChunkRepository
+from tech_article_translator.storage.repositories.history_repo import HistoryRepository
+from tech_article_translator.storage.repositories.node_repo import DocumentNodeRepository
+from tech_article_translator.storage.repositories.settings_repo import SettingsRepository
+from tech_article_translator.storage.repositories.task_repo import TaskRepository
+from tech_article_translator.storage.repositories.terminology_repo import (
+    TerminologyRepository,
+)
+from tech_article_translator.tasks.task_manager import TranslationTaskManager
+from tech_article_translator.translation.chunker import Chunker
+from tech_article_translator.translation.terminology_manager import TerminologyManager
+from tech_article_translator.translation.translation_engine import TranslationEngine
+
+MOCK_PROVIDER = "mock"
+
+
+def make_mock_provider():
+    from tech_article_translator.providers.mock_provider import MockProvider
+
+    return MockProvider()
+
+
+@dataclass
+class EditorRow:
+    node_id: str
+    node_type: str
+    chapter_id: str
+    chapter_title: str
+    original: str
+    translated: str
+    status: str
+    manually_edited: bool
+    issues: str = ""
+
+
+class AppService:
+    def __init__(self, db: Database):
+        self.db = db
+        self.articles = ArticleRepository(db)
+        self.nodes = DocumentNodeRepository(db)
+        self.chunks = ChunkRepository(db)
+        self.tasks = TaskRepository(db)
+        self.history = HistoryRepository(db)
+        self.settings = SettingsRepository(db)
+        self.terminology_repo = TerminologyRepository(db)
+
+    async def ensure_schema(self) -> None:
+        await self.db.connect()
+        await self.db.migrate()
+
+    async def close(self) -> None:
+        await self.db.close()
+
+    async def list_tasks(self, limit: int = 20) -> list[TranslationTaskRecord]:
+        return await self.tasks.list_recent(limit=limit)
+
+    async def get_task(self, task_id: str) -> TranslationTaskRecord | None:
+        return await self.tasks.get(task_id)
+
+    async def list_articles(self) -> list[Article]:
+        rows = await self.db.fetch_all(
+            "SELECT id FROM articles ORDER BY updated_at DESC LIMIT 100"
+        )
+        result = []
+        for row in rows:
+            article = await self.articles.get(row["id"])
+            if article:
+                result.append(article)
+        return result
+
+    async def delete_article(self, article_id: str) -> None:
+        await self.db.execute_many(
+            [
+                ("DELETE FROM translation_chunks WHERE article_id = ?", (article_id,)),
+                ("DELETE FROM document_nodes WHERE article_id = ?", (article_id,)),
+                ("DELETE FROM translation_tasks WHERE article_id = ?", (article_id,)),
+                ("DELETE FROM app_settings WHERE key = ?", (f"analysis:{article_id}",)),
+                ("DELETE FROM articles WHERE id = ?", (article_id,)),
+            ]
+        )
+
+    def build_manager(
+        self,
+        provider,
+        provider_name: str,
+        model_name: str,
+        style: str = "professional",
+        target_tokens: int = 2800,
+        max_attempts: int = 3,
+    ) -> TranslationTaskManager:
+        return TranslationTaskManager(
+            provider=provider,
+            db=self.db,
+            terminology_manager=TerminologyManager(),
+            provider_name=provider_name,
+            model_name=model_name,
+            chunk_config=ChunkConfig(target_tokens_per_chunk=target_tokens),
+            engine_config=EngineConfig(style=style, max_attempts=max_attempts),
+        )
+
+    async def start_translation(
+        self,
+        text: str,
+        title_hint: str,
+        source_path: str | None,
+        provider,
+        provider_name: str,
+        model_name: str,
+        style: str = "professional",
+        target_tokens: int = 2800,
+        cancel_event=None,
+        progress_callback=None,
+    ):
+        content_hash = compute_content_hash(text)
+        article = Article(
+            id=f"a-{content_hash[:12]}",
+            title=title_hint or "未命名文章",
+            source_type="paste" if source_path is None else "markdown",
+            source_path=source_path,
+            original_content=text,
+            original_content_hash=content_hash,
+        )
+        doc = MarkdownParser().parse(text)
+        manager = self.build_manager(
+            provider, provider_name, model_name, style=style, target_tokens=target_tokens
+        )
+        return await manager.start(
+            article, doc, analysis=None, cancel_event=cancel_event,
+            progress_callback=progress_callback,
+        )
+
+    async def resume_translation(
+        self,
+        article_id: str,
+        provider,
+        provider_name: str,
+        model_name: str,
+        style: str = "professional",
+        cancel_event=None,
+        progress_callback=None,
+    ):
+        manager = self.build_manager(provider, provider_name, model_name, style=style)
+        return await manager.resume(
+            article_id, cancel_event=cancel_event, progress_callback=progress_callback
+        )
+
+    async def cancel_task(self, task_id: str) -> None:
+        task = await self.tasks.get(task_id)
+        if task is None:
+            return
+        task.status = TranslationTaskStatus.CANCELLED
+        await self.tasks.update(task)
+
+    async def load_editor_rows(self, article_id: str) -> list[EditorRow]:
+        doc = await self.nodes.load_document(article_id)
+        if doc is None:
+            return []
+        chapter_titles = {c.chapter_id: c.title for c in doc.chapters}
+        chunk_issues: dict[str, str] = {}
+        for chunk in await self.chunks.load_for_article(article_id):
+            if chunk.error_message:
+                for node_id in chunk.source_node_ids:
+                    chunk_issues[node_id] = chunk.error_message
+        rows = []
+        for node in doc.nodes:
+            if not node.is_translatable:
+                continue
+            rows.append(
+                EditorRow(
+                    node_id=node.node_id,
+                    node_type=node.node_type.value,
+                    chapter_id=node.chapter_id,
+                    chapter_title=chapter_titles.get(node.chapter_id, ""),
+                    original=node.raw.rstrip("\n"),
+                    translated=(
+                        node.translated_content.rstrip("\n")
+                        if node.translated_content is not None
+                        else ""
+                    ),
+                    status=node.translation_status.value,
+                    manually_edited=node.is_manually_edited,
+                    issues=chunk_issues.get(node.node_id, ""),
+                )
+            )
+        return rows
+
+    async def save_manual_edit(self, article_id: str, node_id: str, text: str) -> None:
+        doc = await self.nodes.load_document(article_id)
+        if doc is None:
+            return
+        node = doc.node_by_id(node_id)
+        old = node.translated_content if node else None
+        content = text if text.endswith("\n") else text + "\n"
+        if old is not None and old != content:
+            await self.history.record(node_id, old, content, source="manual")
+        await self.nodes.update_many_translation(
+            article_id,
+            [{
+                "node_id": node_id,
+                "translated_content": content,
+                "status": NodeTranslationStatus.COMPLETED,
+                "is_manually_edited": True,
+            }],
+        )
+
+    async def retranslate_node(
+        self,
+        article_id: str,
+        node_id: str,
+        provider,
+        provider_name: str,
+        model_name: str,
+        style: str = "professional",
+    ):
+        doc = await self.nodes.load_document(article_id)
+        if doc is None:
+            raise ValueError(f"article not found: {article_id}")
+        target = next((n for n in doc.top_level_nodes if n.node_id == node_id), None)
+        if target is None:
+            raise ValueError(f"top-level node not found: {node_id}")
+        if target.is_manually_edited:
+            raise ValueError("人工修改的段落不会被自动覆盖；如需重译请先在编辑页撤销人工标记")
+
+        prior = {
+            n.node_id: n.translated_content
+            for n in await self.nodes.load_for_article(article_id)
+        }
+        chunker = Chunker(ChunkConfig(target_tokens_per_chunk=2800))
+        chunks = chunker.build_chunks_for_nodes(doc, article_id, [target])
+        engine = TranslationEngine(
+            provider=provider,
+            terminology=TerminologyManager(),
+            chunk_config=chunker.config,
+            engine_config=EngineConfig(style=style),
+        )
+        result = await engine.translate_existing_chunks(doc, chunks, None)
+        if result.aborted_reason is None and result.failed_nodes == 0:
+            updates = []
+            for node_id_ in chunks[0].source_node_ids:
+                node = doc.node_by_id(node_id_)
+                if node is None or not node.is_translatable:
+                    continue
+                for child in doc.nodes:
+                    if child.parent_id == node_id_ and child.is_translatable and child.translated_content is not None:
+                        old = prior.get(child.node_id)
+                        if old is not None and old != child.translated_content:
+                            await self.history.record(
+                                child.node_id, old, child.translated_content, source="engine"
+                            )
+                        updates.append({
+                            "node_id": child.node_id,
+                            "translated_content": child.translated_content,
+                            "status": child.translation_status,
+                        })
+                if node.translated_content is not None:
+                    old = prior.get(node_id_)
+                    if old is not None and old != node.translated_content:
+                        await self.history.record(
+                            node_id_, old, node.translated_content, source="engine"
+                        )
+                    updates.append({
+                        "node_id": node_id_,
+                        "translated_content": node.translated_content,
+                        "status": node.translation_status,
+                    })
+            if updates:
+                await self.nodes.update_many_translation(article_id, updates)
+        return result
+
+    async def export_article(self, article_id: str, out_dir):
+        from pathlib import Path
+
+        from tech_article_translator.export import MarkdownExporter
+        from tech_article_translator.resources import ImageManager
+
+        doc = await self.nodes.load_document(article_id)
+        if doc is None:
+            raise ValueError(f"article not found: {article_id}")
+        article = await self.articles.get(article_id)
+        outcomes = None
+        export_result = MarkdownExporter().export(
+            doc, Path(out_dir), outcomes=outcomes
+        )
+        if export_result.md_path is not None and article is not None and article.source_path:
+            source_dir = Path(article.source_path).parent
+            ImageManager().copy_local_images(doc, source_dir, Path(out_dir))
+        return export_result
