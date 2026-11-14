@@ -176,10 +176,9 @@ class TranslationTaskManager:
             for n in await self.nodes.load_for_article(task.article_id)
         }
         task.total_chunks = task.total_chunks or len(chunks)
-        completed_before = sum(
-            1 for c in chunks if c.translation_status == ChunkStatus.COMPLETED
-        )
-        task.completed_chunks = completed_before
+        # counters are NOT reset here: they are recomputed from the database
+        # at each persist, and a resume with zero runnable chunks must keep
+        # the already-correct persisted counters.
 
         engine = TranslationEngine(
             provider=self.provider,

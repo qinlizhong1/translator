@@ -193,6 +193,22 @@ async def test_sqlite_write_failure_fails_task_keeps_completed(db, monkeypatch):
     assert ChunkStatus.COMPLETED != list(final.values())[-1]  # tail not faked
 
 
+async def test_resume_fully_completed_task_keeps_counters(db):
+    manager = make_manager(db, MockProvider())
+    doc = MarkdownParser().parse(TEXT)
+    await manager.start(make_article(), doc)
+
+    provider = CountingProvider()
+    resume_manager = make_manager(db, provider)
+    result = await resume_manager.resume("a-resume")
+    assert result.aborted_reason is None
+    assert provider.translate_calls == 0  # nothing to redo
+    task = await TaskRepository(db).latest_for_article("a-resume")
+    assert task.status == TranslationTaskStatus.COMPLETED
+    assert task.progress == 1.0
+    assert task.completed_chunks == task.total_chunks
+
+
 async def test_orphan_processing_chunk_rerun_on_resume(db):
     manager = make_manager(db, MockProvider())
     doc = MarkdownParser().parse(TEXT)
