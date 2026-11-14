@@ -106,7 +106,12 @@ class PromptManager:
             return context.custom_prompt or STYLE_PRESETS["professional"]
         return STYLE_PRESETS.get(context.style, STYLE_PRESETS["professional"])
 
-    def build_analysis(self, chapter_title: str, chapter_text: str) -> tuple[str, str]:
+    def build_analysis(
+        self,
+        chapter_title: str,
+        chapter_text: str,
+        chapter_ids: list[str] | None = None,
+    ) -> tuple[str, str]:
         system = (
             "你是技术文档分析专家。请分析给出的英文技术文章章节，"
             "提取主题、技术领域、摘要和重要术语。只输出 JSON。"
@@ -131,9 +136,10 @@ class PromptManager:
                 }
             ],
         }
+        id_lines = "\n".join(f"【章节 ID】{cid}" for cid in (chapter_ids or []))
         user = (
-            f"请分析以下章节，输出 JSON。\n\n"
-            f"【章节 ID】按输入给出的章节 ID 原样返回\n"
+            f"请分析以下章节，输出 JSON。chapters 数组必须覆盖给出的每一个章节 ID。\n\n"
+            f"{id_lines}\n"
             f"【章节标题】{chapter_title}\n\n"
             f"【JSON 结构】\n{json.dumps(contract, ensure_ascii=False, indent=2)}\n\n"
             f"【章节内容】\n{chapter_text}"

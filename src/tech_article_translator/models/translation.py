@@ -39,3 +39,4 @@ class ArticleAnalysis(BaseModel):
     translation_style: str = "professional"
     chapters: list[ChapterAnalysis] = []
     terminology: list[TerminologySuggestion] = []
+    issues: list[str] = []
