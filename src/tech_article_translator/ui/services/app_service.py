@@ -186,10 +186,24 @@ class AppService:
             if chunk.error_message:
                 for node_id in chunk.source_node_ids:
                     chunk_issues[node_id] = chunk.error_message
+        quality = await self.settings.get(f"quality:{article_id}") or {}
+        node_quality: dict[str, list[str]] = {}
+        for section in ("structure", "terminology_issues", "semantic"):
+            for issue in quality.get(section, []):
+                node_quality.setdefault(str(issue.get("node_id", "")), []).append(
+                    f"[{section}/{issue.get('severity', '')}] {issue.get('code') or issue.get('type', '')}: "
+                    f"{issue.get('message') or issue.get('suggestion', '')}"
+                )
+
         rows = []
         for node in doc.nodes:
             if not node.is_translatable:
                 continue
+            quality_hints = node_quality.get(node.node_id, [])
+            if quality_hints:
+                existing = chunk_issues.get(node.node_id, "")
+                merged = (existing + "\n" if existing else "") + "\n".join(quality_hints)
+                chunk_issues[node.node_id] = merged
             rows.append(
                 EditorRow(
                     node_id=node.node_id,

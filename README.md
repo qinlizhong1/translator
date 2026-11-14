@@ -14,6 +14,18 @@ uv run tech-article-translator gui      # 或:uv run python -m tech_article_tran
 - 人工修改过的段落不会被自动重译覆盖。
 - API Key 经"模型配置"页存入 macOS 钥匙串,不落库、不回显。
 
+## 质量检查(Phase 4)
+
+```bash
+# 确定性校验:结构/图片/术语一致性(退出码 0=通过, 2=发现错误, 1=未翻译)
+uv run tech-article-translator check article.md
+
+# 附加 AI 语义检查(仅输出建议,不修改译文)
+uv run tech-article-translator check article.md --semantic --provider deepseek
+```
+
+桌面端:编辑页"质量检查"按钮;完整导出含 translation-glossary.md 与 translation-report.json(结构/术语/语义三节)。人工修改过的受保护内容降级为"人工修改记录"而非错误。
+
 ## 环境变量
 
 通过环境变量(或 `.env` 文件,参考 pydantic-settings)配置模型 API Key:

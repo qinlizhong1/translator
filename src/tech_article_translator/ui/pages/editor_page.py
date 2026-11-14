@@ -92,9 +92,11 @@ class EditorPage(QWidget):
         actions = QHBoxLayout()
         self.title_label = QLabel("未打开文章")
         self.save_button = QPushButton("保存修改")
+        self.quality_button = QPushButton("质量检查")
         self.export_button = QPushButton("导出")
         actions.addWidget(self.title_label, 1)
         actions.addWidget(self.save_button)
+        actions.addWidget(self.quality_button)
         actions.addWidget(self.export_button)
         right.addLayout(actions)
 
@@ -108,6 +110,7 @@ class EditorPage(QWidget):
         layout.addLayout(right, 1)
 
         self.save_button.clicked.connect(self._save_all)
+        self.quality_button.clicked.connect(self._run_quality)
         self.export_button.clicked.connect(self._export)
 
     def open_article(self, article_id: str) -> None:
@@ -172,6 +175,30 @@ class EditorPage(QWidget):
                 continue
             title = editor_row.chapter_title or "(无标题)"
             widget.setVisible(visible_chapter is None or title == visible_chapter)
+
+    def _run_quality(self) -> None:
+        if self.article_id is None:
+            return
+        article_id = self.article_id
+
+        def factory():
+            async def run():
+                provider = build_provider_by_name(
+                    await self.service.provider_hint(article_id)
+                )
+                return await self.service.run_quality_checks(
+                    article_id, with_semantic=False, provider=None
+                )
+
+            return run()
+
+        if self.bridge is not None:
+            self.bridge.submit(factory, lambda _r: self.open_article(article_id), self._on_error)
+        else:
+            import asyncio
+
+            asyncio.run(factory())
+            self.open_article(article_id)
 
     def _save_all(self) -> None:
         if self.article_id is None:
