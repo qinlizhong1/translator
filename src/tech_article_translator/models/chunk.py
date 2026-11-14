@@ -42,3 +42,6 @@ class TranslationChunk(BaseModel):
     placeholder_map: dict[str, dict[str, str]] = {}
     translation_status: ChunkStatus = ChunkStatus.PENDING
     translated_result: ChunkTranslationResult | None = None
+    source_hash: str = ""
+    retry_count: int = 0
+    error_message: str | None = None
