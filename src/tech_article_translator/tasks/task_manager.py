@@ -260,10 +260,19 @@ class TranslationTaskManager:
         if updates:
             await self.nodes.update_many_translation(task.article_id, updates)
 
-        if outcome.status == ChunkStatus.COMPLETED:
-            task.completed_chunks += 1
-        elif outcome.status == ChunkStatus.FAILED:
-            task.failed_chunks += 1
+        # counters recomputed from the database: the source of truth across
+        # resume boundaries (runnable subset excludes already-done chunks)
+        row = await self.db.fetch_one(
+            "SELECT"
+            " SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,"
+            " SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,"
+            " COUNT(*) AS total"
+            " FROM translation_chunks WHERE article_id = ?",
+            (task.article_id,),
+        )
+        task.completed_chunks = row["completed"] or 0
+        task.failed_chunks = row["failed"] or 0
+        task.total_chunks = row["total"] or task.total_chunks
         task.progress = (
             task.completed_chunks / task.total_chunks if task.total_chunks else 0.0
         )

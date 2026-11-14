@@ -23,4 +23,31 @@ uv run pytest -m live # 真实 API 测试(需配置 Key)
 uv run python -m tech_article_translator --help
 ```
 
+## 使用(Phase 2)
+
+```bash
+# 1. 配置 API Key(存入 macOS 钥匙串,输入不回显;也可用环境变量)
+tech-article-translator config set-key deepseek
+# 或:export TAT_OPENAI_API_KEY=sk-xxx
+
+# 2. 翻译(默认持久化到 data/database/tat.sqlite3,支持断点续传)
+tech-article-translator translate article.md -o data/exports/article --provider deepseek
+
+# 3. 中断后恢复(已完成分段不会重复调用模型)
+tech-article-translator translate article.md -o data/exports/article --provider deepseek --resume
+
+# 4. 查看任务
+tech-article-translator tasks list
+tech-article-translator tasks show <task-id>
+
+# 调试解析结果 / 不落库直译
+tech-article-translator inspect article.md --tree
+tech-article-translator translate article.md -o out --no-db --mock
+```
+
+说明:
+- 本地图片自动复制到输出目录(保留相对路径,重名改存);远程/Base64 图片引用原样保留。
+- 程序中断(Ctrl-C/崩溃)后任务保留在库中,`--resume` 恢复;孤儿 PROCESSING 分段自动重置重跑。
+- SQLite 支持版本迁移(`data/database/tat.sqlite3`),API Key 不入库、不入日志。
+
 详细文档见 `docs/`。
