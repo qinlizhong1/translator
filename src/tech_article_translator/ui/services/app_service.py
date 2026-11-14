@@ -323,6 +323,14 @@ class AppService:
         if export_result.md_path is not None and article is not None and article.source_path:
             source_dir = Path(article.source_path).parent
             ImageManager().copy_local_images(doc, source_dir, Path(out_dir))
+        if export_result.md_path is not None:
+            mode = await self.settings.get("image_mode", "keep")
+            if mode == "download":
+                download = await ImageManager().download_remote_images(doc, Path(out_dir))
+                if download.copied:
+                    from tech_article_translator.translation.reassembler import reassemble
+
+                    export_result.md_path.write_text(reassemble(doc), encoding="utf-8")
         return export_result
 
     async def fetch_url(self, url: str):

@@ -29,6 +29,9 @@ class FakeService:
     def __init__(self):
         self.calls = []
 
+    async def set_setting(self, key, value):
+        pass
+
     async def start_translation(self, **kwargs):
         self.calls.append(kwargs)
         return "result"

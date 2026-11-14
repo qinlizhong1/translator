@@ -164,8 +164,11 @@ class NewTranslationPage(QWidget):
         provider = self._build_provider(args["provider_name"])
         url = args.get("url") or None
 
+        image_mode = args.get("image_mode", "keep")
+
         def factory():
             async def run():
+                await self.service.set_setting("image_mode", image_mode)
                 text = args["text"]
                 title = args["title_hint"]
                 if url:

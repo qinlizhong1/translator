@@ -117,6 +117,9 @@ class TestUiUrlFlow:
         calls = []
 
         class FakeService:
+            async def set_setting(self, key, value):
+                pass
+
             async def fetch_url(self, url):
                 calls.append(("fetch", url))
                 from tech_article_translator.parsers.webpage_extractor import FetchedArticle
