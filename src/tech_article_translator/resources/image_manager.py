@@ -4,6 +4,7 @@ byte-identical (spec 11.2). Remote/base64 images are never touched here.
 
 import hashlib
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,6 +43,26 @@ class ImageManager:
             for token in children or []:
                 if token.type == "image":
                     self._add_if_local(token.attrs.get("src", ""), urls)
+        return urls
+
+    def collect_all_image_urls(self, doc) -> list[str]:
+        """All image refs (local + remote) from IMAGE nodes and inline scans."""
+        urls: list[str] = []
+        for node in doc.nodes:
+            if node.node_type.value == "image":
+                url = node.meta.get("url", "")
+                if url and url not in urls:
+                    urls.append(url)
+                continue
+            if not node.raw.strip():
+                continue
+            parsed = self._md.parseInline(node.raw) or []
+            children = parsed[0].children if parsed and parsed[0].type == "inline" else []
+            for token in children or []:
+                if token.type == "image":
+                    url = token.attrs.get("src", "")
+                    if url and url not in urls:
+                        urls.append(url)
         return urls
 
     @staticmethod
@@ -90,3 +111,86 @@ class ImageManager:
             if not candidate.exists():
                 return candidate
             counter += 1
+
+    async def download_remote_images(
+        self,
+        doc,
+        output_dir,
+        *,
+        client_factory=None,
+        limit: int = 30,
+        max_bytes: int | None = None,
+    ) -> "ImageDownloadResult":
+        """Spec 11.2-B: download remote images, rewrite references to local
+        relative paths. Failures keep the original URL and are recorded."""
+        import re
+        from dataclasses import dataclass as _dataclass, field as _field
+        from pathlib import Path as _Path
+
+        import httpx as _httpx
+
+        from tech_article_translator.resources.net_guard import NetGuard, NetGuardError
+
+        @_dataclass
+        class ImageDownloadResult:
+            copied: list = _field(default_factory=list)
+            failed: list = _field(default_factory=list)
+            rewritten: int = 0
+
+        result = ImageDownloadResult()
+        guard = NetGuard()
+        if client_factory is None:
+            client_factory = lambda: _httpx.AsyncClient(trust_env=True, follow_redirects=False)  # noqa: E731
+
+        urls = [
+            url
+            for url in self.collect_all_image_urls(doc)
+            if url.startswith(("http://", "https://"))
+        ][:limit]
+
+        images_dir = _Path(output_dir) / "images"
+        downloaded: dict[str, str] = {}
+        async with client_factory() as client:
+            for url in urls:
+                try:
+                    response = await guard.checked_get(url, client=client)
+                    payload = response.content
+                    if len(payload) > (max_bytes or 5 * 1024 * 1024):
+                        raise NetGuardError("图片超过大小上限")
+                    name = _safe_image_name(url)
+                    images_dir.mkdir(parents=True, exist_ok=True)
+                    (images_dir / name).write_bytes(payload)
+                    downloaded[url] = f"images/{name}"
+                    result.copied.append((url, images_dir / name))
+                except NetGuardError:
+                    result.failed.append(url)
+
+        if downloaded:
+            pattern = re.compile(
+                "(" + "|".join(re.escape(u) for u in downloaded) + ")"
+            )
+            for node in doc.nodes:
+                new_raw = pattern.sub(
+                    lambda m: downloaded[m.group(0)], node.raw
+                )
+                if new_raw != node.raw:
+                    node.raw = new_raw
+                    node.translated_content = pattern.sub(
+                        lambda m: downloaded[m.group(0)], node.translated_content
+                    ) if node.translated_content else node.translated_content
+                    result.rewritten += 1
+        return result
+
+
+def _safe_image_name(url: str) -> str:
+    import hashlib
+    from pathlib import PurePosixPath
+    from urllib.parse import urlparse
+
+    suffix = PurePosixPath(urlparse(url).path).suffix.lower().lstrip(".")
+    if suffix not in {"png", "jpg", "jpeg", "gif", "svg", "webp"}:
+        suffix = "png"
+    digest = hashlib.sha256(url.encode()).hexdigest()[:8]
+    base = PurePosixPath(urlparse(url).path).stem or "image"
+    base = re.sub(r"[^A-Za-z0-9_-]", "-", base)[:40] or "image"
+    return f"{base}-{digest}.{suffix}"
