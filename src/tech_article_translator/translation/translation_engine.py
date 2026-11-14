@@ -30,6 +30,7 @@ from tech_article_translator.models import (
 )
 from tech_article_translator.providers.base import BaseLLMProvider
 from tech_article_translator.providers.tokens import TokenEstimator
+from tech_article_translator.tasks.retry_manager import RetryPolicy
 from tech_article_translator.translation.block_codec import ListCodec, QuoteCodec
 from tech_article_translator.translation.chunker import Chunker
 from tech_article_translator.translation.inline_protector import InlineProtector
@@ -62,7 +63,6 @@ class EngineResult:
     aborted_reason: str | None = None
 
 
-_FATAL_KINDS = {ProviderErrorKind.AUTH, ProviderErrorKind.CONTEXT_OVERFLOW}
 
 
 class TranslationEngine:
@@ -72,11 +72,17 @@ class TranslationEngine:
         terminology: TerminologyManager,
         chunk_config: ChunkConfig | None = None,
         engine_config: EngineConfig | None = None,
+        rate_limiter=None,
     ) -> None:
         self.provider = provider
         self.terminology = terminology
         self.chunk_config = chunk_config or ChunkConfig()
         self.engine_config = engine_config or EngineConfig()
+        self.rate_limiter = rate_limiter
+        self.retry_policy = RetryPolicy(
+            max_attempts=self.engine_config.max_attempts,
+            backoff_base=self.engine_config.retry_backoff_base,
+        )
         self.estimator = TokenEstimator()
         self.protector = InlineProtector()
         self.table_codec = TableCodec()
@@ -200,8 +206,10 @@ class TranslationEngine:
         chunk.translation_status = ChunkStatus.PROCESSING
         self._mark_nodes(doc, chunk, NodeTranslationStatus.TRANSLATING)
 
-        while attempts < max(1, self.engine_config.max_attempts):
+        while True:
             attempts += 1
+            if self.rate_limiter is not None:
+                await self.rate_limiter.acquire()
             context = self._build_context(chunk, doc, analysis, previous_context)
             system, user = PROMPT_MANAGER.build_translation(chunk, context)
             try:
@@ -209,16 +217,27 @@ class TranslationEngine:
                 parsed = parse_translation_response(raw, chunk)
             except ProviderError as error:
                 issues.append(f"attempt{attempts}:{error.kind.value}:{error}")
-                if error.kind in _FATAL_KINDS:
+                decision = self.retry_policy.decide(error, attempts)
+                if decision.action == "abort":
                     issues.append(f"abort:{error.kind.value}")
+                    logger.error(
+                        "chunk %s aborted after %d attempt(s): %s",
+                        chunk.chunk_id, attempts, decision.reason,
+                    )
                     self._mark_nodes(doc, chunk, NodeTranslationStatus.FAILED)
                     chunk.translation_status = ChunkStatus.FAILED
                     return ChunkOutcome(chunk.chunk_id, ChunkStatus.FAILED, attempts, issues)
-                await self._sleep_before_retry(error, attempts)
+                if decision.action == "fail":
+                    logger.error("chunk %s failed: %s", chunk.chunk_id, decision.reason)
+                    break
+                await self._pause(decision.sleep_seconds)
                 continue
             except TranslationAppError as error:
                 issues.append(f"attempt{attempts}:parse:{error}")
-                await self._sleep_before_retry(None, attempts)
+                decision = self.retry_policy.decide(None, attempts, had_issues=True)
+                if decision.action == "fail":
+                    break
+                await self._pause(decision.sleep_seconds)
                 continue
 
             apply_issues = self._apply_chunk(doc, chunk, parsed, children_by_parent)
@@ -228,11 +247,19 @@ class TranslationEngine:
                 self._mark_nodes(doc, chunk, NodeTranslationStatus.COMPLETED)
                 return ChunkOutcome(chunk.chunk_id, ChunkStatus.COMPLETED, attempts, issues)
             issues.extend(f"attempt{attempts}:{item}" for item in apply_issues)
-            await self._sleep_before_retry(None, attempts)
+            decision = self.retry_policy.decide(None, attempts, had_issues=True)
+            if decision.action == "fail":
+                break
+            await self._pause(decision.sleep_seconds)
 
         chunk.translation_status = ChunkStatus.FAILED
         self._mark_nodes(doc, chunk, NodeTranslationStatus.FAILED)
         return ChunkOutcome(chunk.chunk_id, ChunkStatus.FAILED, attempts, issues)
+
+    @staticmethod
+    async def _pause(seconds: float) -> None:
+        if seconds > 0:
+            await asyncio.sleep(seconds)
 
     def _build_context(
         self,
@@ -257,14 +284,6 @@ class TranslationEngine:
             style=self.engine_config.style,
             custom_prompt=self.engine_config.custom_prompt,
         )
-
-    async def _sleep_before_retry(self, error: ProviderError | None, attempt: int) -> None:
-        backoff = self.engine_config.retry_backoff_base ** (attempt - 1) if attempt > 1 else self.engine_config.retry_backoff_base
-        seconds = backoff
-        if error is not None and error.kind == ProviderErrorKind.RATE_LIMIT and error.retry_after:
-            seconds = error.retry_after
-        if seconds > 0:
-            await asyncio.sleep(seconds)
 
     def _apply_chunk(
         self,
