@@ -75,6 +75,14 @@ class TaskRepository:
         )
         return [self._from_row(row) for row in rows]
 
+    async def latest_for_article(self, article_id: str) -> TranslationTaskRecord | None:
+        row = await self.db.fetch_one(
+            "SELECT * FROM translation_tasks WHERE article_id = ? "
+            "ORDER BY created_at DESC LIMIT 1",
+            (article_id,),
+        )
+        return self._from_row(row) if row else None
+
     @staticmethod
     def _to_params(task: TranslationTaskRecord) -> tuple:
         return (
