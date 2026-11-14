@@ -63,7 +63,9 @@ class ParsedDocument(BaseModel):
 
     @property
     def top_level_nodes(self) -> list[DocumentNode]:
-        return [n for n in self.nodes if n.parent_id is None]
+        top = [n for n in self.nodes if n.parent_id is None]
+        top.sort(key=lambda n: (n.line_start if n.line_start >= 0 else 10**9, n.sequence))
+        return top
 
     def node_by_id(self, node_id: str) -> DocumentNode | None:
         for node in self.nodes:
