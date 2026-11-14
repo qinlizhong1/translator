@@ -179,6 +179,7 @@ class PromptManager:
         source: str,
         translation: str,
         terminology: list[TerminologyEntry],
+        batch_items: list[dict] | None = None,
     ) -> tuple[str, str]:
         system = (
             "你是翻译质量审校专家。请检查译文是否存在：遗漏信息、错误翻译、技术概念混淆、"
@@ -190,9 +191,19 @@ class PromptManager:
         terms = "\n".join(
             f"- {entry.source_term} → {entry.target_term}" for entry in terminology
         )
-        user = (
-            f"【术语表】\n{terms or '（无）'}\n\n【原文】\n{source}\n\n【译文】\n{translation}"
-        )
+        if batch_items:
+            segments = "\n\n".join(
+                f"[{item['node_id']}]\n原文:{item['source']}\n译文:{item['current']}"
+                for item in batch_items
+            )
+            user = (
+                f"【术语表】\n{terms or '（无）'}\n\n"
+                f"【待检查分段】(node_id 标注在方括号中,逐段检查)\n{segments}"
+            )
+        else:
+            user = (
+                f"【术语表】\n{terms or '（无）'}\n\n【原文】\n{source}\n\n【译文】\n{translation}"
+            )
         return system, user
 
 
