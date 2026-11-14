@@ -43,6 +43,8 @@ from tech_article_translator.translation.terminology_manager import TerminologyM
 
 logger = logging.getLogger("tech_article_translator.translation.engine")
 
+ChunkCallback = "Callable[[TranslationChunk, ChunkOutcome], Awaitable[None]]"
+
 
 @dataclass
 class ChunkOutcome:
@@ -87,19 +89,62 @@ class TranslationEngine:
         doc: ParsedDocument,
         analysis: ArticleAnalysis | None,
         article_id: str = "article-001",
+        on_chunk_done: "ChunkCallback | None" = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> EngineResult:
         if analysis is None:
             analysis = ArticleAnalysis(article_title="", summary="")
         chunks = self.chunker.build_chunks(doc, article_id)
+        return await self._run_chunks(
+            doc, chunks, analysis, "", on_chunk_done, cancel_event
+        )
+
+    async def translate_existing_chunks(
+        self,
+        doc: ParsedDocument,
+        chunks: list[TranslationChunk],
+        analysis: ArticleAnalysis | None,
+        previous_context_seed: str = "",
+        on_chunk_done: "ChunkCallback | None" = None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> EngineResult:
+        """Resume entrypoint: execute stored chunks without re-chunking."""
+        if analysis is None:
+            analysis = ArticleAnalysis(article_title="", summary="")
+        return await self._run_chunks(
+            doc, chunks, analysis, previous_context_seed, on_chunk_done, cancel_event
+        )
+
+    async def _run_chunks(
+        self,
+        doc: ParsedDocument,
+        chunks: list[TranslationChunk],
+        analysis: ArticleAnalysis,
+        previous_context: str,
+        on_chunk_done: "ChunkCallback | None",
+        cancel_event: asyncio.Event | None,
+    ) -> EngineResult:
         children_by_parent: dict[str, list[DocumentNode]] = defaultdict(list)
         for node in doc.nodes:
             if node.parent_id:
                 children_by_parent[node.parent_id].append(node)
 
         result = EngineResult()
-        previous_context = ""
 
-        for chunk in chunks:
+        def cancel_remaining(from_index: int, reason: str) -> None:
+            for remaining in chunks[from_index:]:
+                remaining.translation_status = ChunkStatus.CANCELLED
+                result.outcomes.append(
+                    ChunkOutcome(remaining.chunk_id, ChunkStatus.CANCELLED, 0, [f"skipped:{reason}"])
+                )
+
+        for index, chunk in enumerate(chunks):
+            if cancel_event is not None and cancel_event.is_set():
+                cancel_remaining(index, "cancelled")
+                result.aborted_reason = result.aborted_reason or "cancelled"
+                logger.info("translation cancelled by request")
+                break
+
             outcome = await self._translate_chunk(
                 chunk, doc, analysis, previous_context, children_by_parent
             )
@@ -122,7 +167,17 @@ class TranslationEngine:
                 )
                 result.aborted_reason = reason
                 logger.error("translation aborted: %s", reason)
+                cancel_remaining(index + 1, f"abort:{reason}")
                 break
+
+            if on_chunk_done is not None:
+                try:
+                    await on_chunk_done(chunk, outcome)
+                except Exception as error:
+                    logger.error("on_chunk_done callback failed: %s", error)
+                    result.aborted_reason = "callback_error"
+                    cancel_remaining(index + 1, "callback_error")
+                    break
 
         result.completed_nodes = sum(
             1 for n in doc.nodes if n.translation_status == NodeTranslationStatus.COMPLETED
@@ -186,6 +241,7 @@ class TranslationEngine:
         analysis: ArticleAnalysis,
         previous_context: str,
     ) -> TranslationContext:
+        chunk.previous_context = previous_context
         chapter = next(
             (c for c in doc.chapters if c.chapter_id == chunk.chapter_id), None
         )
