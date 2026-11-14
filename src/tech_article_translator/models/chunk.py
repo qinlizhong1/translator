@@ -39,5 +39,6 @@ class TranslationChunk(BaseModel):
     previous_context: str = ""
     terminology_snapshot: list[TerminologyEntry] = []
     segments: list[TranslatableSegment] = []
+    placeholder_map: dict[str, dict[str, str]] = {}
     translation_status: ChunkStatus = ChunkStatus.PENDING
     translated_result: ChunkTranslationResult | None = None

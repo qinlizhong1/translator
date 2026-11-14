@@ -83,6 +83,7 @@ class MarkdownParser:
 
             if token.type == "heading_open":
                 text_token = tokens[i + 1]
+                chapter = state.new_chapter(title=text_token.content, heading_node_id=None)
                 node = state.add_node(
                     node_type=NodeType.HEADING,
                     raw=state.slice(token.map),
@@ -90,7 +91,7 @@ class MarkdownParser:
                     parent_id=parent_id,
                     meta={"level": int(token.tag[1])},
                 )
-                state.new_chapter(title=text_token.content, heading_node_id=node.node_id)
+                chapter.heading_node_id = node.node_id
                 i += 3
             elif token.type == "paragraph_open":
                 self._add_paragraph(tokens, i, parent_id, state, container_map)
@@ -362,13 +363,14 @@ class _ParserState:
                 return node.node_type
         return None
 
-    def new_chapter(self, title: str, heading_node_id: str | None) -> str:
+    def new_chapter(self, title: str, heading_node_id: str | None) -> Chapter:
         index = len(self.chapters)
         self.chapter_id = f"ch{index:03d}"
-        self.chapters.append(
-            Chapter(chapter_id=self.chapter_id, title=title, heading_node_id=heading_node_id)
+        chapter = Chapter(
+            chapter_id=self.chapter_id, title=title, heading_node_id=heading_node_id
         )
-        return self.chapter_id
+        self.chapters.append(chapter)
+        return chapter
 
     def add_node(
         self,
