@@ -12,6 +12,13 @@ _DEFAULT_MODELS = {
 }
 
 
+class EngineConfig(BaseModel):
+    style: str = "professional"
+    max_attempts: int = 3
+    retry_backoff_base: float = 2.0
+    custom_prompt: str | None = None
+
+
 class ProviderConfig(BaseModel):
     name: str
     api_base: str | None = None
