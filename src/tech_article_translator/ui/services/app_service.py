@@ -350,3 +350,39 @@ def _as_path(path):
     from pathlib import Path
 
     return Path(path)
+
+    async def get_setting(self, key, default=None):
+        return await self.settings.get(key, default)
+
+    async def set_setting(self, key, value):
+        await self.settings.set(key, value)
+
+    async def store_api_key(self, provider: str, key: str) -> bool:
+        from tech_article_translator.core import secrets
+
+        return secrets.store_api_key(provider, key)
+
+    async def test_provider_connection(self, name: str, base_url: str, model: str) -> str:
+        from tech_article_translator.core import secrets
+        from tech_article_translator.core.config import ProviderConfig
+        from tech_article_translator.providers.openai_provider import OpenAIProvider
+
+        api_key = secrets.get_api_key(name)
+        if not api_key:
+            return "未配置 API Key,无法测试"
+        provider = OpenAIProvider(
+            ProviderConfig(
+                name=name,
+                api_base=base_url or None,
+                api_key=api_key,
+                model=model or name,
+                timeout=30.0,
+                max_output_tokens=64,
+            )
+        )
+        reply = await provider.complete(
+            "You are a connection test. Reply with the single word: pong.",
+            "ping",
+            json_mode=False,
+        )
+        return f"连接成功:{reply[:40]}"
