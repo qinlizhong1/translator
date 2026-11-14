@@ -85,9 +85,11 @@ class TranslationEngine:
     async def translate_document(
         self,
         doc: ParsedDocument,
-        analysis: ArticleAnalysis,
+        analysis: ArticleAnalysis | None,
         article_id: str = "article-001",
     ) -> EngineResult:
+        if analysis is None:
+            analysis = ArticleAnalysis(article_title="", summary="")
         chunks = self.chunker.build_chunks(doc, article_id)
         children_by_parent: dict[str, list[DocumentNode]] = defaultdict(list)
         for node in doc.nodes:
@@ -215,6 +217,7 @@ class TranslationEngine:
         parsed,
         children_by_parent: dict[str, list[DocumentNode]],
     ) -> list[str]:
+        written: list[DocumentNode] = []
         restored: dict[str, str] = {}
         issues: list[str] = []
         for translation in parsed.translations:
@@ -254,6 +257,7 @@ class TranslationEngine:
                     node.translated_content = (
                         f"{'#' * level} {text}{self._ending(node.raw)}"
                     )
+                    written.append(node)
                 elif kind == NodeType.PARAGRAPH:
                     parts = [
                         restored[s.segment_id]
@@ -262,14 +266,17 @@ class TranslationEngine:
                         )
                     ]
                     node.translated_content = "".join(parts) + self._ending(node.raw)
+                    written.append(node)
                 elif kind == NodeType.IMAGE:
                     alt = restored[segments[0].segment_id]
                     url = node.meta.get("url", "")
                     node.translated_content = f"![{alt}]({url}){self._ending(node.raw)}"
+                    written.append(node)
                 elif kind == NodeType.FOOTNOTE_DEF:
                     text = restored[segments[0].segment_id]
                     label = node.meta.get("label", "")
                     node.translated_content = f"[^{label}]: {text}{self._ending(node.raw)}"
+                    written.append(node)
                 elif kind == NodeType.TABLE:
                     for segment in segments:
                         table_cells[node.node_id][segment.segment_id] = restored[
@@ -281,12 +288,14 @@ class TranslationEngine:
                 issues.append(f"missing_translation:{error}")
 
         if issues:
+            self._revert(written)
             return issues
 
         for node_id, cells in table_cells.items():
             node = doc.node_by_id(node_id)
             try:
                 node.translated_content = self.table_codec.rebuild(node, cells)
+                written.append(node)
             except TableStructureError as error:
                 issues.append(f"table_rebuild:{node_id}:{error}")
 
@@ -333,6 +342,7 @@ class TranslationEngine:
             and any(child.node_id in segments_by_node for child in descendants_of(n.node_id))
         ]:
             container.translated_content = list_final(container)
+            written.append(container)
 
         def quote_final(container: DocumentNode) -> str:
             children = sorted(
@@ -355,8 +365,17 @@ class TranslationEngine:
 
         for container in quote_containers:
             container.translated_content = quote_final(container)
+            written.append(container)
 
+        if issues:
+            self._revert(written)
         return issues
+
+    @staticmethod
+    def _revert(written: list[DocumentNode]) -> None:
+        for node in written:
+            if not node.is_manually_edited:
+                node.translated_content = None
 
     @staticmethod
     def _ending(raw: str) -> str:
