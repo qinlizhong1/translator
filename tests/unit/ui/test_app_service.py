@@ -1,0 +1,128 @@
+import pytest
+
+from tech_article_translator.providers.mock_provider import MockProvider
+from tech_article_translator.storage.database import Database
+from tech_article_translator.ui.services import AppService
+
+TEXT = "# Title\n\nFirst paragraph body.\n\nSecond paragraph body.\n"
+
+
+@pytest.fixture
+async def service(tmp_path):
+    db = Database(tmp_path / "svc.sqlite3")
+    svc = AppService(db)
+    await svc.ensure_schema()
+    yield svc
+    await svc.close()
+
+
+async def test_start_translation_reports_progress_and_persists(service):
+    events = []
+
+    def on_progress(chunk, outcome):
+        events.append((chunk.chunk_id, outcome.status.value))
+
+    result = await service.start_translation(
+        TEXT, "My Title", None,
+        provider=MockProvider(), provider_name="mock", model_name="mock",
+        progress_callback=on_progress,
+    )
+    assert result.aborted_reason is None
+    assert result.failed_nodes == 0
+    assert events and all(status == "completed" for _, status in events)
+
+    tasks = await service.list_tasks()
+    assert len(tasks) == 1
+    assert tasks[0].status.value == "completed"
+    articles = await service.list_articles()
+    assert articles[0].title == "My Title"
+
+
+async def test_editor_rows_reflect_state(service):
+    await service.start_translation(
+        TEXT, "T", None, provider=MockProvider(), provider_name="mock", model_name="mock"
+    )
+    article_id = (await service.list_articles())[0].id
+    rows = await service.load_editor_rows(article_id)
+    assert rows
+    assert all(row.translated for row in rows if row.node_type == "paragraph")
+    headings = [row for row in rows if row.node_type == "heading"]
+    assert headings and headings[0].original.startswith("# Title")
+
+
+async def test_save_manual_edit_flags_and_records_history(service):
+    await service.start_translation(
+        TEXT, "T", None, provider=MockProvider(), provider_name="mock", model_name="mock"
+    )
+    article_id = (await service.list_articles())[0].id
+    rows = await service.load_editor_rows(article_id)
+    target = next(row for row in rows if row.node_type == "paragraph")
+
+    await service.save_manual_edit(article_id, target.node_id, "人工改写后的段落。")
+
+    rows_after = await service.load_editor_rows(article_id)
+    updated = next(row for row in rows_after if row.node_id == target.node_id)
+    assert updated.manually_edited is True
+    assert updated.translated == "人工改写后的段落。"
+
+    history = await service.history.list_for_node(target.node_id)
+    assert history and history[-1]["source"] == "manual"
+
+
+async def test_retranslate_node_updates_translation(service):
+    await service.start_translation(
+        TEXT, "T", None, provider=MockProvider(), provider_name="mock", model_name="mock"
+    )
+    article_id = (await service.list_articles())[0].id
+    rows = await service.load_editor_rows(article_id)
+    target = next(row for row in rows if row.node_type == "paragraph")
+
+    result = await service.retranslate_node(
+        article_id, target.node_id,
+        provider=MockProvider(), provider_name="mock", model_name="mock",
+    )
+    assert result.failed_nodes == 0
+    rows_after = await service.load_editor_rows(article_id)
+    updated = next(row for row in rows_after if row.node_id == target.node_id)
+    assert updated.translated  # retranslated (mock marked)
+
+
+async def test_retranslate_refuses_manually_edited(service):
+    await service.start_translation(
+        TEXT, "T", None, provider=MockProvider(), provider_name="mock", model_name="mock"
+    )
+    article_id = (await service.list_articles())[0].id
+    rows = await service.load_editor_rows(article_id)
+    target = next(row for row in rows if row.node_type == "paragraph")
+    await service.save_manual_edit(article_id, target.node_id, "人工内容")
+
+    with pytest.raises(ValueError, match="人工"):
+        await service.retranslate_node(
+            article_id, target.node_id,
+            provider=MockProvider(), provider_name="mock", model_name="mock",
+        )
+
+
+async def test_export_article_writes_output(service, tmp_path):
+    await service.start_translation(
+        TEXT, "T", None, provider=MockProvider(), provider_name="mock", model_name="mock"
+    )
+    article_id = (await service.list_articles())[0].id
+    out_dir = tmp_path / "export"
+    export_result = await service.export_article(article_id, out_dir)
+    assert export_result.md_path is not None
+    assert export_result.integrity == "ok"
+    assert "【MOCK】" in export_result.md_path.read_text(encoding="utf-8")
+
+
+async def test_delete_article_cleans_up(service):
+    await service.start_translation(
+        TEXT, "T", None, provider=MockProvider(), provider_name="mock", model_name="mock"
+    )
+    article_id = (await service.list_articles())[0].id
+    await service.delete_article(article_id)
+    assert await service.list_articles() == []
+    rows = await service.db.fetch_all(
+        "SELECT * FROM document_nodes WHERE article_id = ?", (article_id,)
+    )
+    assert rows == []
