@@ -1,6 +1,182 @@
-from PySide6.QtWidgets import QWidget
+"""New translation page (spec 15.3). URL import disabled until Phase 5."""
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+STYLE_ITEMS = {
+    "专业准确": "professional",
+    "自然中文": "natural",
+    "忠实原文": "faithful",
+    "技术科普": "popular",
+}
+
+PROVIDER_ITEMS = {"Mock(测试)": "mock", "OpenAI": "openai", "DeepSeek": "deepseek"}
 
 
 class NewTranslationPage(QWidget):
+    navigate = Signal(str)
+    notify = Signal(str)
+
     def __init__(self, service, bridge, parent=None):
         super().__init__(parent)
+        self.service = service
+        self.bridge = bridge
+        self.selected_path: str | None = None
+
+        layout = QVBoxLayout(self)
+
+        source_form = QFormLayout()
+        file_row = QHBoxLayout()
+        self.file_button = QPushButton("选择 Markdown 文件…")
+        self.file_label = QLabel("未选择文件(可拖放到本页)")
+        file_row.addWidget(self.file_button)
+        file_row.addWidget(self.file_label, 1)
+        source_form.addRow("文件", file_row)
+
+        self.url_input = QLineEdit()
+        self.url_input.setEnabled(False)
+        self.url_input.setPlaceholderText("URL 导入将在后续版本支持(Phase 5)")
+        source_form.addRow("URL", self.url_input)
+
+        self.paste_box = QPlainTextEdit()
+        self.paste_box.setPlaceholderText("或直接粘贴 Markdown 文本(有文件时以文件为准)")
+        self.paste_box.setMaximumHeight(160)
+        source_form.addRow("粘贴", self.paste_box)
+        layout.addLayout(source_form)
+
+        options = QFormLayout()
+        self.style_combo = QComboBox()
+        self.style_combo.addItems(list(STYLE_ITEMS))
+        options.addRow("翻译风格", self.style_combo)
+
+        self.provider_combo = QComboBox()
+        self.provider_combo.addItems(list(PROVIDER_ITEMS))
+        options.addRow("模型", self.provider_combo)
+
+        self.target_tokens = QSpinBox()
+        self.target_tokens.setRange(500, 60000)
+        self.target_tokens.setValue(2800)
+        options.addRow("每段目标 Token", self.target_tokens)
+        layout.addLayout(options)
+
+        actions = QHBoxLayout()
+        self.start_button = QPushButton("开始翻译")
+        actions.addStretch(1)
+        actions.addWidget(self.start_button)
+        layout.addLayout(actions)
+        layout.addStretch(1)
+
+        self.setAcceptDrops(True)
+        self.file_button.clicked.connect(self._pick_file)
+        self.start_button.clicked.connect(self._start)
+
+    def dragEnterEvent(self, event):  # noqa: N802 — Qt naming
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):  # noqa: N802 — Qt naming
+        paths = [
+            url.toLocalFile()
+            for url in event.mimeData().urls()
+            if url.isLocalFile() and url.toLocalFile().endswith((".md", ".markdown"))
+        ]
+        if paths:
+            self.handle_file_paths(paths)
+
+    def _pick_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择 Markdown 文件", "", "Markdown (*.md *.markdown);;所有文件 (*)"
+        )
+        if path:
+            self.handle_file_paths([path])
+
+    def handle_file_paths(self, paths: list[str]) -> None:
+        self.selected_path = paths[0]
+        self.file_label.setText(self.selected_path)
+
+    def collect_start_arguments(self) -> dict:
+        if self.selected_path:
+            from pathlib import Path
+
+            text = Path(self.selected_path).read_text(encoding="utf-8")
+            source_path = self.selected_path
+        else:
+            text = self.paste_box.toPlainText()
+            source_path = None
+        first_line = next(
+            (line.lstrip("# ").strip() for line in text.splitlines() if line.strip()),
+            "未命名文章",
+        )
+        return {
+            "text": text,
+            "title_hint": first_line,
+            "source_path": source_path,
+            "provider_name": PROVIDER_ITEMS[self.provider_combo.currentText()],
+            "style": STYLE_ITEMS[self.style_combo.currentText()],
+            "target_tokens": self.target_tokens.value(),
+        }
+
+    def _start(self):
+        args = self.collect_start_arguments()
+        if not args["text"].strip():
+            self.notify.emit("请先选择文件或粘贴文本")
+            return
+        import asyncio
+
+        provider = self._build_provider(args["provider_name"])
+
+        def factory():
+            return self.service.start_translation(
+                text=args["text"],
+                title_hint=args["title_hint"],
+                source_path=args["source_path"],
+                provider=provider,
+                provider_name=args["provider_name"],
+                model_name=getattr(provider.config, "model", args["provider_name"]),
+                style=args["style"],
+                target_tokens=args["target_tokens"],
+                cancel_event=asyncio.Event(),
+            )
+
+        self.bridge.submit(factory, lambda _result: None, self._on_error)
+        self.navigate.emit("tasks")
+
+    @staticmethod
+    def _build_provider(provider_name: str):
+        from tech_article_translator.providers.mock_provider import MockProvider
+
+        if provider_name == "mock":
+            return MockProvider()
+        from tech_article_translator.core.config import ProviderConfig
+        from tech_article_translator.core import secrets
+        from tech_article_translator.providers.openai_provider import OpenAIProvider
+
+        if provider_name == "deepseek":
+            return OpenAIProvider(
+                ProviderConfig(
+                    name="deepseek",
+                    api_base="https://api.deepseek.com",
+                    api_key=secrets.get_api_key("deepseek"),
+                    model="deepseek-chat",
+                )
+            )
+        return OpenAIProvider(
+            ProviderConfig.from_env("openai").model_copy(
+                update={"api_key": secrets.get_api_key("openai")}
+            )
+        )
+
+    def _on_error(self, error):
+        self.notify.emit(f"翻译启动失败:{error}")

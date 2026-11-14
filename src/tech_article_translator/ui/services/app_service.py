@@ -134,6 +134,7 @@ class AppService:
         cancel_event=None,
         progress_callback=None,
     ):
+        self.active_cancel_event = cancel_event
         content_hash = compute_content_hash(text)
         article = Article(
             id=f"a-{content_hash[:12]}",
@@ -162,6 +163,7 @@ class AppService:
         cancel_event=None,
         progress_callback=None,
     ):
+        self.active_cancel_event = cancel_event
         manager = self.build_manager(provider, provider_name, model_name, style=style)
         return await manager.resume(
             article_id, cancel_event=cancel_event, progress_callback=progress_callback
@@ -308,3 +310,11 @@ class AppService:
             source_dir = Path(article.source_path).parent
             ImageManager().copy_local_images(doc, source_dir, Path(out_dir))
         return export_result
+
+    async def load_chunk_summaries(self, article_id: str):
+        return await self.chunks.load_for_article(article_id)
+
+    async def cancel_active(self) -> None:
+        event = getattr(self, "active_cancel_event", None)
+        if event is not None:
+            event.set()

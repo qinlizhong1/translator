@@ -1,6 +1,180 @@
-from PySide6.QtWidgets import QWidget
+"""Tasks page (spec 15.4): progress, chunk detail, pause/resume/cancel."""
+
+import asyncio
+
+from PySide6.QtCore import QTimer, Signal
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tech_article_translator.ui.pages.home_page import STATUS_LABELS
 
 
 class TasksPage(QWidget):
+    navigate = Signal(str)
+    notify = Signal(str)
+
     def __init__(self, service, bridge, parent=None):
         super().__init__(parent)
+        self.service = service
+        self.bridge = bridge
+        self.selected_task = None
+
+        layout = QVBoxLayout(self)
+        header = QHBoxLayout()
+        header.addWidget(QLabel("翻译任务"))
+        self.refresh_button = QPushButton("刷新")
+        header.addStretch(1)
+        header.addWidget(self.refresh_button)
+        layout.addLayout(header)
+
+        self.task_table = QTableWidget(0, 4)
+        self.task_table.setHorizontalHeaderLabels(["任务", "文章", "状态", "进度"])
+        self.task_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.task_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.task_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.task_table.cellClicked.connect(self._on_task_selected)
+        layout.addWidget(self.task_table)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        layout.addWidget(self.progress_bar)
+
+        self.chunk_table = QTableWidget(0, 3)
+        self.chunk_table.setHorizontalHeaderLabels(["分段", "状态", "错误"])
+        self.chunk_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        layout.addWidget(self.chunk_table)
+
+        actions = QHBoxLayout()
+        self.pause_button = QPushButton("暂停")
+        self.resume_button = QPushButton("恢复")
+        self.cancel_button = QPushButton("取消")
+        actions.addWidget(self.pause_button)
+        actions.addWidget(self.resume_button)
+        actions.addStretch(1)
+        actions.addWidget(self.cancel_button)
+        layout.addLayout(actions)
+
+        self.refresh_button.clicked.connect(self.refresh_async)
+        self.pause_button.clicked.connect(self._pause)
+        self.resume_button.clicked.connect(self._resume)
+        self.cancel_button.clicked.connect(self._cancel)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(1000)
+        self._timer.timeout.connect(self.refresh_async)
+
+    def showEvent(self, event):  # noqa: N802 — Qt naming
+        self._timer.start()
+        self.refresh_async()
+        super().showEvent(event)
+
+    def hideEvent(self, event):  # noqa: N802 — Qt naming
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def refresh_async(self) -> None:
+        if self.bridge is not None:
+            self.bridge.submit(self.service.list_tasks, self._render, self._on_error)
+
+    def refresh(self) -> None:
+        self._render(asyncio.run(self.service.list_tasks()))
+
+    def _on_error(self, error) -> None:
+        self.notify.emit(f"任务加载失败:{error}")
+
+    def _render(self, tasks) -> None:
+        self.task_table.setRowCount(0)
+        for task in tasks:
+            row = self.task_table.rowCount()
+            self.task_table.insertRow(row)
+            self.task_table.setItem(row, 0, QTableWidgetItem(task.id))
+            self.task_table.setItem(row, 1, QTableWidgetItem(task.article_id))
+            self.task_table.setItem(
+                row, 2,
+                QTableWidgetItem(STATUS_LABELS.get(task.status.value, task.status.value)),
+            )
+            self.task_table.setItem(row, 3, QTableWidgetItem(f"{task.progress:.0%}"))
+        if tasks:
+            self._select_task(tasks[0])
+
+    def _on_task_selected(self, row: int, _column: int) -> None:
+        task_id = self.task_table.item(row, 0).text()
+        if self.bridge is not None:
+            self.bridge.submit(
+                lambda: self.service.get_task(task_id), self._select_task, self._on_error
+            )
+
+    def _select_task(self, task) -> None:
+        if task is None:
+            return
+        self.selected_task = task
+        self.progress_bar.setValue(int(task.progress * 100))
+        if self.bridge is not None:
+            self.bridge.submit(
+                lambda: self.service.load_chunk_summaries(task.article_id),
+                self._render_chunks,
+                self._on_error,
+            )
+        else:
+            self._render_chunks(asyncio.run(self.service.load_chunk_summaries(task.article_id)))
+
+    def _render_chunks(self, chunks) -> None:
+        self.chunk_table.setRowCount(0)
+        for chunk in chunks:
+            row = self.chunk_table.rowCount()
+            self.chunk_table.insertRow(row)
+            self.chunk_table.setItem(row, 0, QTableWidgetItem(chunk.chunk_id))
+            status = chunk.translation_status.value
+            if chunk.retry_count:
+                status += f"(尝试{chunk.retry_count})"
+            self.chunk_table.setItem(row, 1, QTableWidgetItem(status))
+            self.chunk_table.setItem(row, 2, QTableWidgetItem(chunk.error_message or ""))
+
+    def _pause(self) -> None:
+        self.bridge.submit(self.service.cancel_active, lambda _: None, self._on_error)
+        self.notify.emit("已请求暂停:完成的分段不会丢失")
+
+    def _resume(self) -> None:
+        if self.selected_task is None:
+            return
+        import asyncio as _asyncio
+
+        from tech_article_translator.ui.pages.new_translation_page import (
+            NewTranslationPage,
+        )
+
+        article_id = self.selected_task.article_id
+        provider = NewTranslationPage._build_provider("mock")
+        task_record = self.selected_task
+
+        def factory():
+            return self.service.resume_translation(
+                article_id,
+                provider=provider,
+                provider_name=task_record.provider,
+                model_name=task_record.model,
+                cancel_event=_asyncio.Event(),
+            )
+
+        self.bridge.submit(factory, lambda _r: self.refresh_async(), self._on_error)
+        self.notify.emit("恢复任务:已完成分段将跳过")
+
+    def _cancel(self) -> None:
+        task = self.selected_task
+
+        async def do():
+            await self.service.cancel_active()
+            if task is not None:
+                await self.service.cancel_task(task.id)
+            return True
+
+        self.bridge.submit(do, lambda _: self.refresh_async(), self._on_error)
