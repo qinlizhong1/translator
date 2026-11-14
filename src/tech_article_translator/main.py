@@ -415,6 +415,35 @@ def cmd_config(args) -> int:
     return asyncio.run(run())
 
 
+def cmd_gui(args) -> int:
+    _load_dotenv()
+    setup_logging()
+    from PySide6.QtWidgets import QApplication
+
+    from tech_article_translator.storage.database import Database
+    from tech_article_translator.ui.main_window import MainWindow
+    from tech_article_translator.ui.services import AppService
+    from tech_article_translator.ui.workers import AsyncBridge
+
+    app = QApplication.instance() or QApplication([])
+    bridge = AsyncBridge()
+    bridge.start()
+    db_path = Path(args.db) if args.db else AppSettings().database_path
+    service = AppService(Database(db_path))
+    window = MainWindow(service, bridge)
+
+    def on_error(error):
+        print(f"后台任务失败：{error}", file=sys.stderr)
+
+    def initialized(_):
+        window.show()
+
+    bridge.submit(service.ensure_schema, initialized, on_error)
+    code = app.exec()
+    bridge.shutdown()
+    return code
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     arg_parser = argparse.ArgumentParser(
         prog="tech-article-translator",
@@ -438,6 +467,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="恢复未完成任务（可选 article_id，默认按输入内容哈希匹配）",
     )
     translate.set_defaults(func=cmd_translate)
+
+    gui = sub.add_parser("gui", help="启动桌面界面")
+    gui.add_argument("--db", default=None)
+    gui.set_defaults(func=cmd_gui)
 
     inspect = sub.add_parser("inspect", help="查看解析后的节点树")
     inspect.add_argument("input", help="输入 Markdown 文件路径")

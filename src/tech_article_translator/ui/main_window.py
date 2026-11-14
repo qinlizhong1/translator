@@ -1,0 +1,98 @@
+"""Main window: left navigation + stacked work area (spec 15.1)."""
+
+from PySide6.QtWidgets import (
+    QListWidget,
+    QMainWindow,
+    QStackedWidget,
+    QWidget,
+)
+
+NAV_ITEMS = {
+    "home": "首页",
+    "new_translation": "新建翻译",
+    "tasks": "翻译任务",
+    "articles": "文章管理",
+    "terminology": "术语管理",
+    "providers": "模型配置",
+    "settings": "系统设置",
+}
+
+
+def _build_page(key: str, service, bridge) -> QWidget:
+    from tech_article_translator.ui.pages.articles_page import ArticlesPage
+    from tech_article_translator.ui.pages.home_page import HomePage
+    from tech_article_translator.ui.pages.new_translation_page import NewTranslationPage
+    from tech_article_translator.ui.pages.providers_page import ProvidersPage
+    from tech_article_translator.ui.pages.settings_page import SettingsPage
+    from tech_article_translator.ui.pages.tasks_page import TasksPage
+    from tech_article_translator.ui.pages.terminology_page import TerminologyPage
+
+    builders = {
+        "home": HomePage,
+        "new_translation": NewTranslationPage,
+        "tasks": TasksPage,
+        "articles": ArticlesPage,
+        "terminology": TerminologyPage,
+        "providers": ProvidersPage,
+        "settings": SettingsPage,
+    }
+    return builders[key](service, bridge)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, service, bridge):
+        super().__init__()
+        self.service = service
+        self.bridge = bridge
+        self.setWindowTitle("TechArticleTranslator")
+        self.resize(1280, 800)
+
+        self.sidebar = QListWidget()
+        self.sidebar.setFixedWidth(180)
+        for title in NAV_ITEMS.values():
+            self.sidebar.addItem(title)
+        self.sidebar.currentRowChanged.connect(self._on_nav_changed)
+
+        self.stack = QStackedWidget()
+        self._page_keys: list[str] = []
+
+        from PySide6.QtWidgets import QHBoxLayout
+
+        layout = QHBoxLayout()
+        layout.addWidget(self.sidebar)
+        layout.addWidget(self.stack, 1)
+        container = QWidget()
+        container.setLayout(layout)
+        self.setCentralWidget(container)
+
+        for key, title in NAV_ITEMS.items():
+            self._register_page(key, _build_page(key, service, bridge), title)
+
+        from tech_article_translator.ui.pages.editor_page import EditorPage
+
+        self._editor_page = EditorPage(service, bridge)
+        self._register_page("editor", self._editor_page, "文章编辑")
+
+    def _on_nav_changed(self, row: int) -> None:
+        if 0 <= row < len(self._page_keys):
+            self.stack.setCurrentIndex(row)
+
+    def _register_page(self, key: str, widget: QWidget, title: str) -> None:
+        widget.setProperty("page_title", title)
+        self.stack.addWidget(widget)
+        self._page_keys.append(key)
+
+    def page_index(self, key: str) -> int:
+        return self._page_keys.index(key)
+
+    def switch_to(self, key: str) -> None:
+        self.stack.setCurrentIndex(self.page_index(key))
+        row = list(NAV_ITEMS).index(key) if key in NAV_ITEMS else -1
+        if row >= 0:
+            self.sidebar.blockSignals(True)
+            self.sidebar.setCurrentRow(row)
+            self.sidebar.blockSignals(False)
+
+    def open_editor(self, article_id: str) -> None:
+        self._editor_page.open_article(article_id)
+        self.switch_to("editor")

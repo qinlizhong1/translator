@@ -7,7 +7,8 @@ AppService methods submitted onto the AsyncBridge.
 import uuid
 from dataclasses import dataclass
 
-from tech_article_translator.core.config import ChunkConfig, EngineConfig
+from tech_article_translator.core.config import EngineConfig
+from tech_article_translator.models import ChunkConfig
 from tech_article_translator.models import (
     Article,
     NodeTranslationStatus,
