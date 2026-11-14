@@ -311,6 +311,10 @@ class AppService:
             ImageManager().copy_local_images(doc, source_dir, Path(out_dir))
         return export_result
 
+    async def provider_hint(self, article_id: str) -> str:
+        task = await self.tasks.latest_for_article(article_id)
+        return task.provider if task else "mock"
+
     async def load_chunk_summaries(self, article_id: str):
         return await self.chunks.load_for_article(article_id)
 

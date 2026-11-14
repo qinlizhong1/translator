@@ -51,6 +51,9 @@ class FakeService:
             outcomes=[ChunkOutcome(node_id, ChunkStatus.COMPLETED, 1)]
         )
 
+    async def provider_hint(self, article_id):
+        return "mock"
+
     async def export_article(self, article_id, out_dir):
         from tech_article_translator.export import ExportResult as ER
         from pathlib import Path

@@ -3,6 +3,14 @@ manual edits (history-recorded), single-node retranslation, export."""
 
 import asyncio
 
+from tech_article_translator.ui.pages.new_translation_page import (
+    NewTranslationPage,
+)
+
+
+def build_provider_by_name(name: str):
+    return NewTranslationPage._build_provider(name)
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -204,13 +212,18 @@ class EditorPage(QWidget):
         article_id = self.article_id
 
         def factory():
-            return self.service.retranslate_node(
-                article_id,
-                node_id,
-                provider=self.page_provider(),
-                provider_name="mock",
-                model_name="mock",
-            )
+            async def run():
+                provider_name = await self.service.provider_hint(article_id)
+                provider = build_provider_by_name(provider_name)
+                return await self.service.retranslate_node(
+                    article_id,
+                    node_id,
+                    provider=provider,
+                    provider_name=provider_name,
+                    model_name=getattr(provider.config, "model", provider_name),
+                )
+
+            return run()
 
         on_done = lambda _result: self.open_article(article_id)  # noqa: E731
         if self.bridge is not None:
@@ -219,11 +232,6 @@ class EditorPage(QWidget):
             asyncio.run(factory())
             self.open_article(article_id)
 
-    @staticmethod
-    def page_provider():
-        from tech_article_translator.providers.mock_provider import MockProvider
-
-        return MockProvider()
 
     def _export(self) -> None:
         if self.article_id is None:

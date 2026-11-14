@@ -153,10 +153,9 @@ class TasksPage(QWidget):
         )
 
         article_id = self.selected_task.article_id
-        provider = NewTranslationPage._build_provider("mock")
         task_record = self.selected_task
 
-        def factory():
+        def factory(provider):
             return self.service.resume_translation(
                 article_id,
                 provider=provider,
@@ -165,7 +164,24 @@ class TasksPage(QWidget):
                 cancel_event=_asyncio.Event(),
             )
 
-        self.bridge.submit(factory, lambda _r: self.refresh_async(), self._on_error)
+        def build_then_resume():
+            from tech_article_translator.ui.pages.new_translation_page import (
+                NewTranslationPage,
+            )
+
+            async def run():
+                provider = NewTranslationPage._build_provider(task_record.provider)
+                return await self.service.resume_translation(
+                    article_id,
+                    provider=provider,
+                    provider_name=task_record.provider,
+                    model_name=task_record.model,
+                    cancel_event=_asyncio.Event(),
+                )
+
+            return run()
+
+        self.bridge.submit(build_then_resume, lambda _r: self.refresh_async(), self._on_error)
         self.notify.emit("恢复任务:已完成分段将跳过")
 
     def _cancel(self) -> None:
