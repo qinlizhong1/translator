@@ -182,15 +182,7 @@ class EditorPage(QWidget):
         article_id = self.article_id
 
         def factory():
-            async def run():
-                provider = build_provider_by_name(
-                    await self.service.provider_hint(article_id)
-                )
-                return await self.service.run_quality_checks(
-                    article_id, with_semantic=False, provider=None
-                )
-
-            return run()
+            return self.service.run_quality_checks(article_id, with_semantic=False)
 
         if self.bridge is not None:
             self.bridge.submit(factory, lambda _r: self.open_article(article_id), self._on_error)

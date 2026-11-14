@@ -357,7 +357,9 @@ class AppService:
         )
 
         task = await self.tasks.latest_for_article(article_id)
+        prior_status = None
         if task is not None:
+            prior_status = task.status
             task.status = TranslationTaskStatus.CHECKING
             await self.tasks.update(task)
 
@@ -411,7 +413,7 @@ class AppService:
         await self.settings.set(f"quality:{article_id}", report)
 
         if task is not None:
-            task.status = TranslationTaskStatus.COMPLETED
+            task.status = prior_status or TranslationTaskStatus.COMPLETED
             await self.tasks.update(task)
         return report
 
