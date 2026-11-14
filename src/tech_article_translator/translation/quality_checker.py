@@ -34,7 +34,116 @@ class QualityChecker:
         report = QualityReport()
         self._check_alignment(original, translated, report)
         self._check_images(original, translated, report, source_dir)
+        self._check_protected(original, translated, report, manual_edits or set())
         return report
+
+    def _check_protected(
+        self,
+        original: ParsedDocument,
+        translated: ParsedDocument,
+        report: QualityReport,
+        manual_edits: set[str],
+    ) -> None:
+        final_by_id = {
+            n.node_id: (n.translated_content if n.translated_content is not None else n.raw)
+            for n in translated.nodes
+        }
+        kind_codes = {
+            "code_block": "code_changed",
+            "math_block": "math_changed",
+            "mermaid_block": "mermaid_changed",
+            "html_block": "html_changed",
+        }
+        original_by_type: dict[str, list] = {}
+        for node in original.nodes:
+            if node.parent_id is None:
+                original_by_type.setdefault(node.node_type.value, []).append(node)
+        translated_by_type: dict[str, list] = {}
+        for node in translated.nodes:
+            if node.parent_id is None:
+                translated_by_type.setdefault(node.node_type.value, []).append(node)
+
+        for kind, code in kind_codes.items():
+            for original_node, translated_node in zip(
+                original_by_type.get(kind, []), translated_by_type.get(kind, [])
+            ):
+                original_raw = original_node.raw
+                translated_final = final_by_id.get(translated_node.node_id, "")
+                if original_raw.rstrip("\n") == translated_final.rstrip("\n"):
+                    continue
+                if translated_node.node_id in manual_edits:
+                    report.issues.append(
+                        ValidationIssue(
+                            code=f"manual_edit:{kind.split('_')[0]}",
+                            severity="info",
+                            node_id=translated_node.node_id,
+                            message=f"受保护内容被人工修改({kind}),已记录",
+                        )
+                    )
+                else:
+                    report.issues.append(
+                        ValidationIssue(
+                            code=code,
+                            severity="error",
+                            node_id=translated_node.node_id,
+                            message=f"{kind} 内容发生变化",
+                        )
+                    )
+
+        original_links = self._ordered_links(original)
+        translated_links = self._ordered_links(translated, final_by_id)
+        if original_links != translated_links:
+            report.issues.append(
+                ValidationIssue(
+                    code="link_target_changed",
+                    severity="error",
+                    node_id="-",
+                    message=(
+                        f"链接目标序列变化:原文 {original_links} vs 译文 {translated_links}"
+                    ),
+                )
+            )
+
+        for original_node, translated_node in zip(
+            original_by_type.get("table", []), translated_by_type.get("table", [])
+        ):
+            original_dims = _table_dims(original_node.raw)
+            translated_dims = _table_dims(
+                final_by_id.get(translated_node.node_id, translated_node.raw)
+            )
+            if original_dims != translated_dims:
+                report.issues.append(
+                    ValidationIssue(
+                        code="table_structure_changed",
+                        severity="error",
+                        node_id=translated_node.node_id,
+                        message=f"表格结构变化:{original_dims} vs {translated_dims}",
+                    )
+                )
+
+    @staticmethod
+    def _ordered_links(doc: ParsedDocument, final_by_id: dict[str, str] | None = None) -> list[str]:
+        from markdown_it import MarkdownIt
+
+        md = MarkdownIt("gfm-like")
+        targets: list[str] = []
+        for node in doc.nodes:
+            if node.parent_id is not None:
+                continue
+            content = (
+                (final_by_id or {}).get(node.node_id, node.raw)
+                if final_by_id is not None
+                else node.raw
+            )
+            if not content.strip():
+                continue
+            for parsed in md.parse(content) or []:
+                inline = parsed.children if parsed.type == "inline" else None
+                if inline:
+                    for token in inline:
+                        if token.type == "link_open":
+                            targets.append(token.attrs.get("href", ""))
+        return targets
 
     def _check_images(
         self,
@@ -172,3 +281,20 @@ def _typed_positions(nodes):
         kind = node.node_type.value
         counters[kind] = counters.get(kind, 0) + 1
         yield node, counters[kind] - 1
+
+
+def _table_dims(raw: str) -> list[int]:
+    """Per-row cell counts read from the raw pipe skeleton (markdown-it pads
+    truncated rows, so meta grids cannot detect missing cells)."""
+    dims = []
+    lines = raw.splitlines()
+    for index, line in enumerate(lines):
+        if index == 1 or not line.strip().startswith("|"):
+            continue
+        pipes = [
+            position
+            for position, char in enumerate(line)
+            if char == "|" and (position == 0 or line[position - 1] != "\\")
+        ]
+        dims.append(max(len(pipes) - 1, 0))
+    return dims

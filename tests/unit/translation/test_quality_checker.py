@@ -135,3 +135,55 @@ class TestImageChecks:
         issues = [i for i in report.issues if i.code == "image_file_missing"]
         assert issues and issues[0].severity == "warning"
         assert report.passed
+
+
+class TestProtectedChecks:
+    def test_code_changed_is_error(self):
+        original = "# T\n\nText.\n\n```python\nx = 1\n```\n"
+        translated = "# T\n\n译文。\n\n```python\nx = 2\n```\n"
+        report = check_pair(original, translated)
+        assert not report.passed
+        assert any(i.code == "code_changed" for i in report.issues)
+
+    def test_code_change_on_manual_node_is_info(self):
+        original = "# T\n\nText.\n\n```python\nx = 1\n```\n"
+        translated = "# T\n\n译文。\n\n```python\nx = 2\n```\n"
+        original_doc = MarkdownParser().parse(original)
+        translated_doc = MarkdownParser().parse(translated)
+        code_node = next(n for n in translated_doc.nodes if n.node_type.value == "code_block")
+        report = QualityChecker().check(original_doc, translated_doc, manual_edits={code_node.node_id})
+        issues = [i for i in report.issues if "code" in i.code]
+        assert issues and issues[0].severity == "info"
+        assert issues[0].code == "manual_edit:code"
+        assert report.passed  # info 不阻断
+
+    def test_math_changed_is_error(self):
+        original = "# T\n\n$$\nE=mc^2\n$$\n"
+        translated = "# T\n\n$$\nE=mc^3\n$$\n"
+        report = check_pair(original, translated)
+        assert any(i.code == "math_changed" for i in report.issues)
+
+    def test_mermaid_changed_is_error(self):
+        original = "# T\n\n```mermaid\ngraph TD\n  A-->B\n```\n"
+        translated = "# T\n\n```mermaid\ngraph TD\n  A-->C\n```\n"
+        report = check_pair(original, translated)
+        assert any(i.code == "mermaid_changed" for i in report.issues)
+
+    def test_link_target_changed_is_error(self):
+        original = "# T\n\nSee [docs](https://a.b/c) now.\n"
+        translated = "# T\n\n见 [文档](https://a.b/d)。\n"
+        report = check_pair(original, translated)
+        assert not report.passed
+        assert any(i.code == "link_target_changed" for i in report.issues)
+
+    def test_link_text_translation_ok(self):
+        original = "# T\n\nSee [docs](https://a.b/c) now.\n"
+        translated = "# T\n\n见 [文档](https://a.b/c)。\n"
+        report = check_pair(original, translated)
+        assert report.passed
+
+    def test_table_structure_changed_is_error(self):
+        original = "# T\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"
+        translated = "# T\n\n| 甲 | 乙 |\n|---|---|\n| 1 |\n"
+        report = check_pair(original, translated)
+        assert any(i.code == "table_structure_changed" for i in report.issues)
