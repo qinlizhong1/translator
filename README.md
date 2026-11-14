@@ -2,6 +2,18 @@
 
 本地运行的 AI 英文技术文章翻译工作台:导入 Markdown/URL/HTML,调用云端大模型分段翻译,完整保留代码、公式、图片与 Markdown 结构,输出中文文章。
 
+## 桌面界面(Phase 3)
+
+```bash
+uv run tech-article-translator gui      # 或:uv run python -m tech_article_translator gui
+```
+
+界面:首页(最近任务)/ 新建翻译(文件选择-拖放-粘贴)/ 翻译任务(进度-暂停-恢复-取消)/ 文章管理 / 双栏对照编辑(人工修改-单段重译-导出)/ 术语管理(CSV 导入导出-冲突检测)/ 模型配置(钥匙串存 Key-测试连接)/ 系统设置。
+
+- 暂停后恢复:已完成分段不重复调用模型(断点续传)。
+- 人工修改过的段落不会被自动重译覆盖。
+- API Key 经"模型配置"页存入 macOS 钥匙串,不落库、不回显。
+
 ## 环境变量
 
 通过环境变量(或 `.env` 文件,参考 pydantic-settings)配置模型 API Key:

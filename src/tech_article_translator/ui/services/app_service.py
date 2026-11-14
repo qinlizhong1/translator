@@ -319,38 +319,6 @@ class AppService:
         if event is not None:
             event.set()
 
-    async def list_terminology(self):
-        return await self.terminology_repo.list_entries()
-
-    async def upsert_terminology(self, entries) -> None:
-        await self.terminology_repo.upsert(entries)
-
-    async def delete_terminology(self, entry_id: str) -> None:
-        await self.terminology_repo.delete(entry_id)
-
-    async def import_terminology_csv(self, path) -> int:
-        manager = TerminologyManager()
-        count = manager.import_csv(_as_path(path))
-        await self.terminology_repo.upsert(manager.list_entries())
-        return count
-
-    async def export_terminology_csv(self, path) -> int:
-        manager = await self.terminology_repo.to_manager()
-        return manager.export_csv(_as_path(path))
-
-    async def detect_conflicts(self):
-        manager = await self.terminology_repo.to_manager()
-        return [
-            (f"{a.source_term}/{a.target_term}", f"{b.source_term}/{b.target_term}")
-            for a, b in manager.detect_conflicts()
-        ]
-
-
-def _as_path(path):
-    from pathlib import Path
-
-    return Path(path)
-
     async def get_setting(self, key, default=None):
         return await self.settings.get(key, default)
 
@@ -386,3 +354,35 @@ def _as_path(path):
             json_mode=False,
         )
         return f"连接成功:{reply[:40]}"
+
+    async def list_terminology(self):
+        return await self.terminology_repo.list_entries()
+
+    async def upsert_terminology(self, entries) -> None:
+        await self.terminology_repo.upsert(entries)
+
+    async def delete_terminology(self, entry_id: str) -> None:
+        await self.terminology_repo.delete(entry_id)
+
+    async def import_terminology_csv(self, path) -> int:
+        manager = TerminologyManager()
+        count = manager.import_csv(_as_path(path))
+        await self.terminology_repo.upsert(manager.list_entries())
+        return count
+
+    async def export_terminology_csv(self, path) -> int:
+        manager = await self.terminology_repo.to_manager()
+        return manager.export_csv(_as_path(path))
+
+    async def detect_conflicts(self):
+        manager = await self.terminology_repo.to_manager()
+        return [
+            (f"{a.source_term}/{a.target_term}", f"{b.source_term}/{b.target_term}")
+            for a, b in manager.detect_conflicts()
+        ]
+
+
+def _as_path(path):
+    from pathlib import Path
+
+    return Path(path)
