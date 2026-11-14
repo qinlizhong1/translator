@@ -49,10 +49,10 @@ def md_file(tmp_path):
     return str(path)
 
 
-def test_url_field_disabled(qtbot):
+def test_url_field_enabled_with_hint(qtbot):
     page, _, _ = make_page(qtbot)
-    assert not page.url_input.isEnabled()
-    assert "后续版本" in page.url_input.placeholderText()
+    assert page.url_input.isEnabled()
+    assert "http" in page.url_input.placeholderText()
 
 
 def test_file_paths_update_state(qtbot):

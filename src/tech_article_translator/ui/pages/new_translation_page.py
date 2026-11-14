@@ -22,7 +22,14 @@ STYLE_ITEMS = {
     "技术科普": "popular",
 }
 
-PROVIDER_ITEMS = {"Mock(测试)": "mock", "OpenAI": "openai", "DeepSeek": "deepseek"}
+PROVIDER_ITEMS = {
+    "Mock(测试)": "mock",
+    "OpenAI": "openai",
+    "DeepSeek": "deepseek",
+    "智谱 GLM": "glm",
+}
+
+IMAGE_MODES = {"保留远程 URL": "keep", "下载到本地": "download"}
 
 
 class NewTranslationPage(QWidget):
@@ -46,8 +53,7 @@ class NewTranslationPage(QWidget):
         source_form.addRow("文件", file_row)
 
         self.url_input = QLineEdit()
-        self.url_input.setEnabled(False)
-        self.url_input.setPlaceholderText("URL 导入将在后续版本支持(Phase 5)")
+        self.url_input.setPlaceholderText("https://example.com/article(填写后优先于文件/粘贴)")
         source_form.addRow("URL", self.url_input)
 
         self.paste_box = QPlainTextEdit()
@@ -64,6 +70,10 @@ class NewTranslationPage(QWidget):
         self.provider_combo = QComboBox()
         self.provider_combo.addItems(list(PROVIDER_ITEMS))
         options.addRow("模型", self.provider_combo)
+
+        self.image_combo = QComboBox()
+        self.image_combo.addItems(list(IMAGE_MODES))
+        source_form.addRow("远程图片", self.image_combo)
 
         self.target_tokens = QSpinBox()
         self.target_tokens.setRange(500, 60000)
@@ -106,7 +116,22 @@ class NewTranslationPage(QWidget):
         self.selected_path = paths[0]
         self.file_label.setText(self.selected_path)
 
+    @property
+    def url(self) -> str:
+        return self.url_input.text().strip()
+
     def collect_start_arguments(self) -> dict:
+        if self.url:
+            return {
+                "url": self.url,
+                "text": "",
+                "title_hint": "",
+                "source_path": None,
+                "provider_name": PROVIDER_ITEMS[self.provider_combo.currentText()],
+                "style": STYLE_ITEMS[self.style_combo.currentText()],
+                "target_tokens": self.target_tokens.value(),
+                "image_mode": IMAGE_MODES[self.image_combo.currentText()],
+            }
         if self.selected_path:
             from pathlib import Path
 
@@ -126,57 +151,52 @@ class NewTranslationPage(QWidget):
             "provider_name": PROVIDER_ITEMS[self.provider_combo.currentText()],
             "style": STYLE_ITEMS[self.style_combo.currentText()],
             "target_tokens": self.target_tokens.value(),
+            "image_mode": IMAGE_MODES[self.image_combo.currentText()],
         }
 
     def _start(self):
         args = self.collect_start_arguments()
-        if not args["text"].strip():
-            self.notify.emit("请先选择文件或粘贴文本")
+        if not args.get("url") and not args["text"].strip():
+            self.notify.emit("请先填写 URL、选择文件或粘贴文本")
             return
         import asyncio
 
         provider = self._build_provider(args["provider_name"])
+        url = args.get("url") or None
 
         def factory():
-            return self.service.start_translation(
-                text=args["text"],
-                title_hint=args["title_hint"],
-                source_path=args["source_path"],
-                provider=provider,
-                provider_name=args["provider_name"],
-                model_name=getattr(provider.config, "model", args["provider_name"]),
-                style=args["style"],
-                target_tokens=args["target_tokens"],
-                cancel_event=asyncio.Event(),
-            )
+            async def run():
+                text = args["text"]
+                title = args["title_hint"]
+                if url:
+                    article = await self.service.fetch_url(url)
+                    text = article.markdown + "\n"
+                    title = article.title
+                return await self.service.start_translation(
+                    text=text,
+                    title_hint=title,
+                    source_path=args["source_path"],
+                    provider=provider,
+                    provider_name=args["provider_name"],
+                    model_name=getattr(provider.config, "model", args["provider_name"]),
+                    style=args["style"],
+                    target_tokens=args["target_tokens"],
+                    cancel_event=asyncio.Event(),
+                )
+
+            return run()
 
         self.bridge.submit(factory, lambda _result: None, self._on_error)
         self.navigate.emit("tasks")
 
     @staticmethod
     def _build_provider(provider_name: str):
+        from tech_article_translator.providers.factory import build_provider
         from tech_article_translator.providers.mock_provider import MockProvider
 
         if provider_name == "mock":
             return MockProvider()
-        from tech_article_translator.core.config import ProviderConfig
-        from tech_article_translator.core import secrets
-        from tech_article_translator.providers.openai_provider import OpenAIProvider
-
-        if provider_name == "deepseek":
-            return OpenAIProvider(
-                ProviderConfig(
-                    name="deepseek",
-                    api_base="https://api.deepseek.com",
-                    api_key=secrets.get_api_key("deepseek"),
-                    model="deepseek-chat",
-                )
-            )
-        return OpenAIProvider(
-            ProviderConfig.from_env("openai").model_copy(
-                update={"api_key": secrets.get_api_key("openai")}
-            )
-        )
+        return build_provider(provider_name)
 
     def _on_error(self, error):
         self.notify.emit(f"翻译启动失败:{error}")

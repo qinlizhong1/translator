@@ -73,11 +73,14 @@ def _load_dotenv() -> None:
 
 
 def _build_provider(args) -> BaseLLMProvider:
-    from tech_article_translator.providers.openai_provider import OpenAIProvider
-
     if args.mock or args.provider == "mock":
         print("使用 Mock Provider（输出带【MOCK】标记，仅供流水线验证）")
         return MockProvider()
+    from tech_article_translator.providers.factory import build_provider
+    if args.provider in {"deepseek", "glm", "openai"}:
+        return build_provider(args.provider)
+    from tech_article_translator.providers.openai_provider import OpenAIProvider
+
     if args.provider == "deepseek":
         api_key = secrets.get_api_key("deepseek")
         if not api_key:
@@ -114,9 +117,18 @@ def _read_input(path: str) -> str:
     if not file_path.exists():
         raise SystemExit(f"输入文件不存在：{file_path}")
     try:
-        return file_path.read_text(encoding="utf-8")
+        text = file_path.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
         raise SystemExit(f"文件不是有效的 UTF-8 编码：{file_path}（{error}）") from error
+    if file_path.suffix.lower() in {".html", ".htm"}:
+        from tech_article_translator.parsers.html_parser import html_to_markdown
+        from tech_article_translator.core.exceptions import TranslationAppError
+
+        try:
+            return html_to_markdown(text)
+        except TranslationAppError as error:
+            raise SystemExit(f"HTML 导入失败：{error}") from error
+    return text
 
 
 def _engine_configs(args):
@@ -153,6 +165,46 @@ def _print_result_summary(result) -> None:
     print(f"翻译完成：{completed}/{len(result.outcomes)} 个分段处理，{failed} 个失败{aborted}")
 
 
+def _guess_title_from_text(text: str) -> str:
+    for line in text.splitlines():
+        if line.strip():
+            return line.lstrip("# ").strip()[:80] or "未命名文章"
+    return "未命名文章"
+
+
+def _post_export(doc, args, export_result) -> None:
+    """Spec 11.2-B / 16.3: optional remote-image download + zip packaging."""
+    if export_result.md_path is None:
+        return
+    out_dir = export_result.md_path.parent
+    if getattr(args, "images", "keep") == "download":
+        import asyncio as _a
+
+        from tech_article_translator.resources import ImageManager
+
+        result = _a.run(
+            ImageManager().download_remote_images(doc, out_dir)
+        )
+        if result.copied:
+            print(f"远程图片：下载 {len(result.copied)} 张并改写引用")
+        if result.failed:
+            print(f"警告：{len(result.failed)} 张远程图片下载失败，引用保留原样")
+        if result.copied:
+            # 改写后的 doc 重新导出一次 md
+            export_result.md_path.write_text(
+                __import__(
+                    "tech_article_translator.translation.reassembler", fromlist=["reassemble"]
+                ).reassemble(doc),
+                encoding="utf-8",
+            )
+    if getattr(args, "zip", False):
+        from tech_article_translator.export.zip_exporter import ZipExporter
+
+        zip_path = ZipExporter().pack(export_result)
+        if zip_path is not None:
+            print(f"已打包：{zip_path}")
+
+
 def _export_and_copy_images(doc, args, outcomes) -> int:
     exporter = MarkdownExporter()
     export_result = exporter.export(doc, Path(args.output), outcomes=outcomes)
@@ -161,6 +213,7 @@ def _export_and_copy_images(doc, args, outcomes) -> int:
         return 2
     print(f"导出：{export_result.md_path}")
     print(f"报告：{export_result.report_path}")
+    _post_export(doc, args, export_result)
 
     source_dir = Path(args.input).resolve().parent
     images = ImageManager().copy_local_images(doc, source_dir, Path(args.output))
@@ -208,6 +261,49 @@ def _translate_direct(args) -> int:
     return 0 if failed == 0 and not result.aborted_reason else 1
 
 
+def cmd_fetch(args) -> int:
+    _load_dotenv()
+    setup_logging()
+
+    async def run():
+        from tech_article_translator.parsers.webpage_extractor import (
+            ExtractionError,
+            WebpageExtractor,
+        )
+
+        try:
+            article = await WebpageExtractor().fetch_article(args.url)
+        except ExtractionError as error:
+            print(f"提取失败：{error}")
+            return None
+        output = Path(args.output) if args.output else (
+            AppSettings().data_dir / "articles" / (article.title.replace("/", "_")[:60] or "article") + ".md"
+        )
+        output = Path(str(output))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(article.markdown + "\n", encoding="utf-8")
+        print(f"标题：{article.title}")
+        if article.author:
+            print(f"作者：{article.author}")
+        print(f"已保存：{output}")
+        return True
+
+    return 0 if asyncio.run(run()) else 1
+
+
+async def _fetch_url_text(url: str) -> "tuple[str, str]":
+    from tech_article_translator.parsers.webpage_extractor import (
+        ExtractionError,
+        WebpageExtractor,
+    )
+
+    try:
+        article = await WebpageExtractor().fetch_article(url)
+    except ExtractionError as error:
+        raise SystemExit(f"URL 提取失败：{error}")
+    return article.markdown + "\n", article.title
+
+
 async def _pipeline_body(db, args, provider, chunk_config, engine_config):
     manager = TranslationTaskManager(
         provider=provider,
@@ -236,7 +332,11 @@ async def _pipeline_body(db, args, provider, chunk_config, engine_config):
             args.input = checkpoint.article.source_path
         result = await manager.resume(article_id, progress_callback=on_progress)
     else:
-        text = _read_input(args.input)
+        if getattr(args, "url", None):
+            text, title_hint = await _fetch_url_text(args.url)
+        else:
+            text = _read_input(args.input)
+            title_hint = _guess_title_from_text(text)
         doc = MarkdownParser().parse(text)
         translatable = sum(1 for n in doc.nodes if n.is_translatable)
         print(f"解析完成：{len(doc.nodes)} 个节点（{translatable} 个可翻译），{len(doc.chapters)} 个章节")
@@ -507,7 +607,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     translate = sub.add_parser("translate", help="翻译一篇 Markdown 文章（默认持久化，可断点续传）")
     translate.add_argument("input", help="输入 Markdown 文件路径")
     translate.add_argument("-o", "--output", default="data/exports/article", help="输出目录")
-    translate.add_argument("--provider", default="openai", choices=["openai", "deepseek", "mock"])
+    translate.add_argument("--provider", default="openai", choices=["openai", "deepseek", "glm", "mock"])
     translate.add_argument("--mock", action="store_true", help="使用 Mock Provider")
     translate.add_argument("--style", default="professional", choices=STYLES)
     translate.add_argument("--custom-prompt", default=None, help="自定义提示词文件（配合 --style custom）")
@@ -519,7 +619,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--resume", nargs="?", const=True, default=None,
         help="恢复未完成任务（可选 article_id，默认按输入内容哈希匹配）",
     )
+    translate.add_argument("--url", default=None, help="从 URL 抓取文章(优先于输入文件)")
+    translate.add_argument(
+        "--images", default="keep", choices=["keep", "download"],
+        help="远程图片处理:保留 URL(默认)或下载到本地并改写引用",
+    )
+    translate.add_argument("--zip", action="store_true", help="导出后打包为 article.zip")
     translate.set_defaults(func=cmd_translate)
+
+    fetch = sub.add_parser("fetch", help="从 URL 提取文章并保存为 Markdown")
+    fetch.add_argument("url")
+    fetch.add_argument("-o", "--output", default=None, help="输出 .md 路径(默认 data/articles/<slug>.md)")
+    fetch.set_defaults(func=cmd_fetch)
 
     check = sub.add_parser("check", help="质量检查(结构/图片/术语,--semantic 加语义检查)")
     check.add_argument("input", help="原文 Markdown 路径(按内容哈希定位已译文章)")

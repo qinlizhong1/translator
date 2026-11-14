@@ -26,6 +26,20 @@ uv run tech-article-translator check article.md --semantic --provider deepseek
 
 桌面端:编辑页"质量检查"按钮;完整导出含 translation-glossary.md 与 translation-report.json(结构/术语/语义三节)。人工修改过的受保护内容降级为"人工修改记录"而非错误。
 
+## 多模型与 Web 输入(Phase 5)
+
+```bash
+# URL 抓取(含 SSRF 防护/大小与重定向限制)保存为 Markdown
+uv run tech-article-translator fetch https://example.com/post -o data/articles/post.md
+
+# 直接翻译 URL / 本地 HTML;远程图片下载改写;打包 ZIP
+uv run tech-article-translator translate --url https://example.com/post --provider glm -o out
+uv run tech-article-translator translate guide.html --provider deepseek -o out
+uv run tech-article-translator translate a.md -o out --provider deepseek --images download --zip
+```
+
+模型:openai / deepseek / glm / mock(`config set-key glm` 后即可用)。桌面端新建页支持 URL 输入、GLM 选择、远程图片"保留 URL/下载本地"。
+
 ## 环境变量
 
 通过环境变量(或 `.env` 文件,参考 pydantic-settings)配置模型 API Key:

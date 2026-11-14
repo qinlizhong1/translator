@@ -325,6 +325,11 @@ class AppService:
             ImageManager().copy_local_images(doc, source_dir, Path(out_dir))
         return export_result
 
+    async def fetch_url(self, url: str):
+        from tech_article_translator.parsers.webpage_extractor import WebpageExtractor
+
+        return await WebpageExtractor().fetch_article(url)
+
     async def provider_hint(self, article_id: str) -> str:
         task = await self.tasks.latest_for_article(article_id)
         return task.provider if task else "mock"
