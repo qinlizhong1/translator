@@ -34,6 +34,20 @@ class MockProvider(BaseLLMProvider):
     async def complete(self, system: str, user: str, *, json_mode: bool = True) -> str:
         if "翻译" in system or "translation" in system.lower():
             return self._translate(user)
+        if "汇总" in system:
+            return json.dumps(
+                {
+                    "article_title": "Mock Long Article",
+                    "domain": "Computer Architecture",
+                    "summary": "【MOCK】全局摘要：关于缓存体系结构的长文。",
+                    "translation_style": "professional",
+                    "chapters": [],
+                    "terminology": [
+                        {"source": "Cache Line", "target": "缓存行", "description": "【MOCK】"}
+                    ],
+                },
+                ensure_ascii=False,
+            )
         if "分析" in system:
             return self._analysis(user)
         if "审校" in system or "质量" in system:

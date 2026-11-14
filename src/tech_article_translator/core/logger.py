@@ -7,20 +7,19 @@ _configured = False
 
 
 def setup_logging(level: str = "INFO", log_dir: Path | None = None) -> None:
-    global _configured
     root = logging.getLogger("tech_article_translator")
-    if _configured:
-        root.setLevel(level.upper())
-        return
-
     root.setLevel(level.upper())
     formatter = logging.Formatter(_LOG_FORMAT)
 
-    console = logging.StreamHandler()
-    console.setFormatter(formatter)
-    root.addHandler(console)
+    if not any(
+        isinstance(h, logging.StreamHandler) and not isinstance(h, RotatingFileHandler)
+        for h in root.handlers
+    ):
+        console = logging.StreamHandler()
+        console.setFormatter(formatter)
+        root.addHandler(console)
 
-    if log_dir is not None:
+    if log_dir is not None and not any(isinstance(h, RotatingFileHandler) for h in root.handlers):
         log_dir.mkdir(parents=True, exist_ok=True)
         file_handler = RotatingFileHandler(
             log_dir / "tat.log",
@@ -30,5 +29,3 @@ def setup_logging(level: str = "INFO", log_dir: Path | None = None) -> None:
         )
         file_handler.setFormatter(formatter)
         root.addHandler(file_handler)
-
-    _configured = True
