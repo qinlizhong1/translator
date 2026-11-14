@@ -16,8 +16,8 @@ def test_pure_cjk_one_token_per_char():
 
 
 def test_mixed_formula_exact():
-    text = "abc缓存def行"  # 6 ascii + 4 cjk
-    assert TokenEstimator().estimate(text) == 4 + 6 // 4  # 4 + 1 = 5
+    text = "abc缓存def行"  # 6 ascii + 3 cjk
+    assert TokenEstimator().estimate(text) == 3 + 6 // 4  # 3 + 1 = 4
 
 
 def test_newlines_are_ascii():
