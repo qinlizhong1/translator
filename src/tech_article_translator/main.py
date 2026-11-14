@@ -71,6 +71,19 @@ def _read_input(path: str) -> str:
         raise SystemExit(f"文件不是有效的 UTF-8 编码：{file_path}（{error}）") from error
 
 
+async def _run_pipeline(analyzer, engine, doc):
+    """Analysis and translation share one event loop: the provider's HTTP
+    connection pool is bound to the loop that first used it."""
+    analysis = None
+    try:
+        analysis = await analyzer.analyze(doc)
+        print(f"全文分析完成：《{analysis.article_title}》（{analysis.domain}）")
+    except TranslationAppError as error:
+        print(f"全文分析失败（{error}），将使用无摘要模式继续翻译")
+    result = await engine.translate_document(doc, analysis)
+    return analysis, result
+
+
 def cmd_translate(args) -> int:
     _load_dotenv()
     setup_logging()
@@ -83,12 +96,6 @@ def cmd_translate(args) -> int:
     print(f"解析完成：{len(doc.nodes)} 个节点（{translatable} 个可翻译），{len(doc.chapters)} 个章节")
 
     analyzer = ArticleAnalyzer(provider=provider)
-    analysis = None
-    try:
-        analysis = asyncio.run(analyzer.analyze(doc))
-        print(f"全文分析完成：《{analysis.article_title}》（{analysis.domain}）")
-    except TranslationAppError as error:
-        print(f"全文分析失败（{error}），将使用无摘要模式继续翻译")
 
     custom_prompt = None
     style = args.style
@@ -105,7 +112,7 @@ def cmd_translate(args) -> int:
         ),
         engine_config=EngineConfig(style=style, custom_prompt=custom_prompt),
     )
-    result = asyncio.run(engine.translate_document(doc, analysis))
+    analysis, result = asyncio.run(_run_pipeline(analyzer, engine, doc))
 
     completed = sum(1 for o in result.outcomes if o.status == ChunkStatus.COMPLETED)
     failed = sum(1 for o in result.outcomes if o.status == ChunkStatus.FAILED)
