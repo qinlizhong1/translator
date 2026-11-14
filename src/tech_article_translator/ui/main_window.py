@@ -68,6 +68,12 @@ class MainWindow(QMainWindow):
         for key, title in NAV_ITEMS.items():
             self._register_page(key, _build_page(key, service, bridge), title)
 
+        from tech_article_translator.ui.pages.articles_page import ArticlesPage
+
+        articles_page = self.stack.widget(self.page_index("articles"))
+        if isinstance(articles_page, ArticlesPage):
+            articles_page.open_requested.connect(self.open_editor)
+
         from tech_article_translator.ui.pages.editor_page import EditorPage
 
         self._editor_page = EditorPage(service, bridge)
