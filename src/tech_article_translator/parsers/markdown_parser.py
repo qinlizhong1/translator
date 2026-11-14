@@ -54,7 +54,9 @@ class MarkdownParser:
             )
         state.new_chapter(title="", heading_node_id=None)
 
-        self._process_blocks(tokens, 0, len(tokens), level=0, parent_id=None, state=state)
+        self._process_blocks(
+            tokens, 0, len(tokens), level=0, parent_id=None, state=state, container_map=None
+        )
         return ParsedDocument(
             source_text=text,
             frontmatter_raw=frontmatter_raw,
@@ -70,6 +72,7 @@ class MarkdownParser:
         level: int,
         parent_id: str | None,
         state: "_ParserState",
+        container_map: list[int] | None = None,
     ) -> None:
         i = lo
         while i < hi:
@@ -90,7 +93,7 @@ class MarkdownParser:
                 state.new_chapter(title=text_token.content, heading_node_id=node.node_id)
                 i += 3
             elif token.type == "paragraph_open":
-                self._add_paragraph(tokens, i, parent_id, state)
+                self._add_paragraph(tokens, i, parent_id, state, container_map)
                 i += 3
             elif token.type == "fence":
                 node_type = (
@@ -136,21 +139,37 @@ class MarkdownParser:
                 close = self._find_close(tokens, i, "blockquote_close")
                 node = state.add_node(
                     node_type=NodeType.BLOCKQUOTE,
-                    raw=state.slice(token.map),
-                    body_map=token.map,
+                    raw=self._strip_quote(state.slice(token.map))
+                    if container_map is not None
+                    else state.slice(token.map),
+                    body_map=token.map if container_map is None else None,
                     parent_id=parent_id,
+                    meta=self._rel_meta(token.map, container_map),
                 )
-                self._process_blocks(tokens, i + 1, close, level + 1, node.node_id, state)
+                if container_map is None:
+                    self._process_blocks(
+                        tokens, i + 1, close, level + 1, node.node_id, state, container_map=token.map
+                    )
+                else:
+                    self._process_blocks(
+                        tokens, i + 1, close, level + 1, node.node_id, state,
+                        container_map=token.map,
+                    )
                 i = close + 1
             elif token.type in _LIST_OPEN:
                 close_type = "bullet_list_close" if "bullet" in token.type else "ordered_list_close"
                 close = self._find_close(tokens, i, close_type)
                 node = state.add_node(
                     node_type=NodeType.LIST,
-                    raw=state.slice(token.map),
-                    body_map=token.map,
+                    raw=self._strip_quote(state.slice(token.map))
+                    if container_map is not None
+                    else state.slice(token.map),
+                    body_map=token.map if container_map is None else None,
                     parent_id=parent_id,
-                    meta={"ordered": token.type.startswith("ordered")},
+                    meta={
+                        "ordered": token.type.startswith("ordered"),
+                        **self._rel_meta(token.map, container_map),
+                    },
                 )
                 self._process_list_items(tokens, i + 1, close, level + 1, node.node_id, state)
                 i = close + 1
@@ -174,6 +193,7 @@ class MarkdownParser:
         i: int,
         parent_id: str | None,
         state: "_ParserState",
+        container_map: list[int] | None = None,
     ) -> None:
         token = tokens[i]
         image = self._sole_image(tokens[i + 1])
@@ -185,15 +205,22 @@ class MarkdownParser:
                 parent_id=parent_id,
                 meta={"url": image.attrs.get("src", ""), "alt": image.content},
             )
-        else:
-            in_quote = parent_id is not None and state.node_type_of(parent_id) == NodeType.BLOCKQUOTE
-            raw = self._strip_quote(state.slice(token.map)) if in_quote else state.slice(token.map)
+        elif container_map is not None:
             state.add_node(
                 node_type=NodeType.PARAGRAPH,
-                raw=raw,
-                body_map=None if in_quote else token.map,
+                raw=self._strip_quote(state.slice(token.map)),
                 parent_id=parent_id,
-                meta={"quote_depth": 1} if in_quote else None,
+                meta={
+                    "quote_depth": 1,
+                    **self._rel_meta(token.map, container_map),
+                },
+            )
+        else:
+            state.add_node(
+                node_type=NodeType.PARAGRAPH,
+                raw=state.slice(token.map),
+                body_map=token.map,
+                parent_id=parent_id,
             )
 
     def _sole_image(self, inline: Token) -> Token | None:
@@ -292,6 +319,17 @@ class MarkdownParser:
                 grid.append(row)
                 row = None
         return grid
+
+    @staticmethod
+    def _rel_meta(body_map: list[int] | None, container_map: list[int] | None) -> dict:
+        if body_map is None or container_map is None:
+            return {}
+        return {
+            "rel_lines": (
+                body_map[0] - container_map[0],
+                body_map[1] - container_map[0],
+            )
+        }
 
     def _strip_quote(self, raw: str) -> str:
         lines = raw.splitlines(keepends=True)
