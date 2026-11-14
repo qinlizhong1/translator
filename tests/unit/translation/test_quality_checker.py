@@ -93,3 +93,45 @@ class TestValidationIssue:
     def test_fields(self):
         issue = ValidationIssue(code="x", severity="error", node_id="n1", message="msg")
         assert issue.code == "x" and issue.node_id == "n1"
+
+
+class TestImageChecks:
+    def test_image_url_changed_is_error(self):
+        original = "# T\n\n![alt](images/a.png)\n"
+        translated = "# T\n\n![alt](images/b.png)\n"
+        report = check_pair(original, translated)
+        assert not report.passed
+        assert any(i.code == "image_url_changed" for i in report.issues)
+
+    def test_image_count_mismatch_is_error(self):
+        original = "# T\n\n![a](x.png)\n\n![b](y.png)\n"
+        translated = "# T\n\n![a](x.png)\n"
+        report = check_pair(original, translated)
+        assert any(i.code == "image_count_mismatch" for i in report.issues)
+
+    def test_alt_translation_not_flagged(self):
+        original = "# T\n\n![CPU diagram](images/a.png)\n"
+        translated = "# T\n\n![CPU 架构图](images/a.png)\n"
+        report = check_pair(original, translated)
+        assert report.passed
+
+    def test_alt_deleted_is_warning(self):
+        original = "# T\n\n![CPU diagram](images/a.png)\n"
+        translated = "# T\n\n![](images/a.png)\n"
+        report = check_pair(original, translated)
+        alt_issues = [i for i in report.issues if i.code == "image_alt_changed"]
+        assert alt_issues and alt_issues[0].severity == "warning"
+        assert report.passed  # warning 不阻断
+
+    def test_missing_local_file_is_warning(self, tmp_path):
+        (tmp_path / "a.png").write_bytes(b"x")
+        original = "# T\n\n![a](a.png)\n\n![gone](missing.png)\n"
+        translated = "# T\n\n![a](a.png)\n\n![gone](missing.png)\n"
+        original_doc = MarkdownParser().parse(original)
+        translated_doc = MarkdownParser().parse(translated)
+        report = QualityChecker().check(
+            original_doc, translated_doc, source_dir=tmp_path
+        )
+        issues = [i for i in report.issues if i.code == "image_file_missing"]
+        assert issues and issues[0].severity == "warning"
+        assert report.passed

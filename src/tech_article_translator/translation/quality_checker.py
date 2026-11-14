@@ -29,10 +29,70 @@ class QualityChecker:
         original: ParsedDocument,
         translated: ParsedDocument,
         manual_edits: set[str] | None = None,
+        source_dir=None,
     ) -> QualityReport:
         report = QualityReport()
         self._check_alignment(original, translated, report)
+        self._check_images(original, translated, report, source_dir)
         return report
+
+    def _check_images(
+        self,
+        original: ParsedDocument,
+        translated: ParsedDocument,
+        report: QualityReport,
+        source_dir,
+    ) -> None:
+        from pathlib import Path
+
+        original_images = [n for n in original.nodes if n.node_type == NodeType.IMAGE]
+        translated_images = [n for n in translated.nodes if n.node_type == NodeType.IMAGE]
+        if len(original_images) != len(translated_images):
+            report.issues.append(
+                ValidationIssue(
+                    code="image_count_mismatch",
+                    severity="error",
+                    node_id="-",
+                    message=f"图片数量不一致:原文 {len(original_images)},译文 {len(translated_images)}",
+                )
+            )
+        for original_node, translated_node in zip(original_images, translated_images):
+            original_url = original_node.meta.get("url", "")
+            translated_url = translated_node.meta.get("url", "")
+            if original_url != translated_url:
+                report.issues.append(
+                    ValidationIssue(
+                        code="image_url_changed",
+                        severity="error",
+                        node_id=translated_node.node_id,
+                        message=f"图片地址变化:{original_url} → {translated_url}",
+                    )
+                )
+            original_alt = original_node.meta.get("alt", "")
+            translated_alt = translated_node.meta.get("alt", "")
+            if original_alt and not translated_alt:
+                report.issues.append(
+                    ValidationIssue(
+                        code="image_alt_changed",
+                        severity="warning",
+                        node_id=translated_node.node_id,
+                        message=f"图片替代文本被删除:{original_alt}",
+                    )
+                )
+        if source_dir is not None:
+            for node in translated_images:
+                url = node.meta.get("url", "")
+                if not url or url.startswith(("http://", "https://", "data:")) or url.startswith("/"):
+                    continue
+                if not (Path(source_dir) / url).exists():
+                    report.issues.append(
+                        ValidationIssue(
+                            code="image_file_missing",
+                            severity="warning",
+                            node_id=node.node_id,
+                            message=f"本地图片文件缺失:{url}",
+                        )
+                    )
 
     def _check_alignment(
         self, original: ParsedDocument, translated: ParsedDocument, report: QualityReport
