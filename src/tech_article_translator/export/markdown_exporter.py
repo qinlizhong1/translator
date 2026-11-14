@@ -36,13 +36,26 @@ class MarkdownExporter:
         out_dir: Path,
         outcomes: list[ChunkOutcome] | None = None,
         terminology_used: list[tuple[str, str]] | None = None,
+        quality=None,
+        semantic=None,
+        terminology_issues=None,
     ) -> ExportResult:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
 
         output = reassemble(doc)
         integrity, integrity_issues = self._check_integrity(doc, output)
-        report = self.report_generator.generate(doc, outcomes, terminology_used)
+        if quality is not None and not quality.passed:
+            integrity = "failed"
+            integrity_issues = integrity_issues or [
+                f"{issue.code}:{issue.node_id}:{issue.message}"
+                for issue in quality.issues
+                if issue.severity == "error"
+            ]
+        report = self.report_generator.generate(
+            doc, outcomes, terminology_used,
+            quality=quality, semantic=semantic, terminology_issues=terminology_issues,
+        )
         report["integrity"] = integrity
         if integrity_issues:
             report["integrity_issues"] = integrity_issues
@@ -90,6 +103,37 @@ class MarkdownExporter:
                 break
 
         return ("failed" if issues else "ok"), issues
+
+
+    def export_full(
+        self,
+        doc: ParsedDocument,
+        out_dir: Path,
+        source_dir: Path | None,
+        quality=None,
+        semantic=None,
+        glossary_terms=None,
+        terminology_issues=None,
+        outcomes=None,
+    ) -> ExportResult:
+        """Spec 16.2 full directory: article + images/ + glossary + report."""
+        from tech_article_translator.resources import ImageManager
+
+        base = self.export(
+            doc, out_dir, outcomes=outcomes, quality=quality,
+            semantic=semantic, terminology_issues=terminology_issues,
+        )
+        if base.md_path is not None and source_dir is not None:
+            ImageManager().copy_local_images(doc, Path(source_dir), Path(out_dir))
+        if glossary_terms:
+            lines = ["| 英文 | 中文 | 说明 |", "|---|---|---|"]
+            for source_term, target_term, description in glossary_terms:
+                safe_description = description.replace("|", "\\|")
+                lines.append(f"| {source_term} | {target_term} | {safe_description} |")
+            (Path(out_dir) / "translation-glossary.md").write_text(
+                "\n".join(lines) + "\n", encoding="utf-8"
+            )
+        return base
 
 
 def n_is_protected(node_type: NodeType) -> bool:
