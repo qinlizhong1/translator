@@ -430,12 +430,16 @@ def cmd_gui(args) -> int:
     bridge.start()
     db_path = Path(args.db) if args.db else AppSettings().database_path
     service = AppService(Database(db_path))
-    window = MainWindow(service, bridge)
+    window = None
 
     def on_error(error):
         print(f"后台任务失败：{error}", file=sys.stderr)
 
     def initialized(_):
+        nonlocal window
+        # build pages only after the database is connected: page constructors
+        # submit settings queries immediately
+        window = MainWindow(service, bridge)
         window.show()
 
     bridge.submit(service.ensure_schema, initialized, on_error)
