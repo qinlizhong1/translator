@@ -1,7 +1,39 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_MODELS = {
+    "openai": "gpt-4o-mini",
+    "deepseek": "deepseek-chat",
+    "glm": "glm-4-flash",
+    "mock": "mock",
+}
+
+
+class ProviderConfig(BaseModel):
+    name: str
+    api_base: str | None = None
+    api_key: str | None = None
+    model: str
+    max_output_tokens: int = 8192
+    timeout: float = 120.0
+    max_retries: int = 3
+    concurrency: int = 1
+    extra_params: dict = {}
+
+    @classmethod
+    def from_env(cls, name: str) -> "ProviderConfig":
+        import os
+
+        prefix = f"TAT_{name.upper()}_"
+        return cls(
+            name=name,
+            api_key=os.environ.get(f"{prefix}API_KEY") or None,
+            api_base=os.environ.get(f"{prefix}BASE_URL") or None,
+            model=os.environ.get(f"{prefix}MODEL") or _DEFAULT_MODELS.get(name, name),
+        )
 
 
 class AppSettings(BaseSettings):
