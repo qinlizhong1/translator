@@ -184,6 +184,7 @@ async def test_rerun_records_history(db):
     stored_nodes = await node_repo.load_for_article("a-tm")
     target = next(n for n in stored_nodes if "First paragraph" in n.raw)
     await node_repo.update_many_translation(
+        "a-tm",
         [{"node_id": target.node_id, "translated_content": "新译文\n",
           "status": NodeTranslationStatus.COMPLETED}]
     )

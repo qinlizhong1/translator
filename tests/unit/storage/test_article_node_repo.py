@@ -92,6 +92,7 @@ class TestDocumentNodeRepository:
 
         target = doc.nodes[1]
         await node_repo.update_many_translation(
+            "a-001",
             [
                 {
                     "node_id": target.node_id,
@@ -124,6 +125,7 @@ class TestLoadDocument:
 
         paragraph = next(n for n in doc.nodes if n.node_type.value == "paragraph")
         await node_repo.update_many_translation(
+            "a-001",
             [
                 {
                     "node_id": paragraph.node_id,

@@ -66,6 +66,10 @@ class AppSettings(BaseSettings):
     def log_dir(self) -> Path:
         return self.data_dir / "logs"
 
+    @property
+    def database_path(self) -> Path:
+        return self.data_dir / "database" / "tat.sqlite3"
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.export_dir.mkdir(parents=True, exist_ok=True)

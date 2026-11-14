@@ -70,6 +70,7 @@ class TranslationTaskManager:
         self.tasks = TaskRepository(db)
         self.history = HistoryRepository(db)
         self.checkpoints = CheckpointManager(db)
+        self.last_task: TranslationTaskRecord | None = None
 
     async def start(
         self,
@@ -87,6 +88,7 @@ class TranslationTaskManager:
             model=self.model_name,
             status=TranslationTaskStatus.CREATED,
         )
+        self.last_task = task
         await self.articles.upsert(article)
         await self.nodes.replace_for_article(article.id, doc.nodes)
         await self.tasks.create(task)
@@ -126,6 +128,7 @@ class TranslationTaskManager:
             raise TranslationAppError(f"no checkpoint found for article {article_id}")
         plan: ResumePlan = await self.checkpoints.plan_resume(checkpoint)
         task = checkpoint.task
+        self.last_task = task
         task.status = TranslationTaskStatus.TRANSLATING
         task.error_message = None
         await self.tasks.update(task)
@@ -255,7 +258,7 @@ class TranslationTaskManager:
                         }
                     )
         if updates:
-            await self.nodes.update_many_translation(updates)
+            await self.nodes.update_many_translation(task.article_id, updates)
 
         if outcome.status == ChunkStatus.COMPLETED:
             task.completed_chunks += 1

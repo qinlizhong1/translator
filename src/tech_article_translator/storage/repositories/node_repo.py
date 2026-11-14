@@ -64,7 +64,7 @@ class DocumentNodeRepository:
         )
         return [self._from_row(row) for row in rows]
 
-    async def update_many_translation(self, updates: list[dict]) -> None:
+    async def update_many_translation(self, article_id: str, updates: list[dict]) -> None:
         """updates: dicts with node_id / translated_content / status / is_manually_edited?"""
         now = _now()
         statements = []
@@ -76,12 +76,13 @@ class DocumentNodeRepository:
                     """
                     UPDATE document_nodes SET translated_content = ?,
                         translation_status = ?, updated_at = ?
-                        WHERE id = ?
+                        WHERE article_id = ? AND id = ?
                     """,
                     (
                         update["translated_content"],
                         status_value,
                         now,
+                        article_id,
                         update["node_id"],
                     ),
                 )
@@ -89,9 +90,15 @@ class DocumentNodeRepository:
             if "is_manually_edited" in update:
                 statements.append(
                     (
-                        "UPDATE document_nodes SET is_manually_edited = ?, updated_at = ? WHERE id = ?",
-                        (int(update["is_manually_edited"]), now, update["node_id"]),
-                    )
+                        "UPDATE document_nodes SET is_manually_edited = ?, updated_at = ? "
+                        "WHERE article_id = ? AND id = ?",
+                        (
+                            int(update["is_manually_edited"]),
+                            now,
+                            article_id,
+                            update["node_id"],
+                        ),
+                    ),
                 )
         if statements:
             await self.db.execute_many(statements)

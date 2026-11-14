@@ -25,20 +25,20 @@ async def test_migrate_creates_all_tables_and_sets_version(tmp_path):
     database = Database(tmp_path / "fresh.sqlite3")
     await database.connect()
     version = await database.migrate()
-    assert version == 1
+    assert version == 2
     rows = await database.fetch_all(
         "SELECT name FROM sqlite_master WHERE type='table'"
     )
     tables = {row["name"] for row in rows}
     assert EXPECTED_TABLES <= tables
     pragma = await database.fetch_one("PRAGMA user_version")
-    assert pragma["user_version"] == 1
+    assert pragma["user_version"] == 2
     await database.close()
 
 
 async def test_migrate_idempotent(db):
-    assert await db.migrate() == 1
-    assert await db.migrate() == 1  # second run is a no-op
+    assert await db.migrate() == 2
+    assert await db.migrate() == 2  # second run is a no-op
 
 
 async def test_execute_fetch_roundtrip(db):

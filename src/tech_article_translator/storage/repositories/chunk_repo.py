@@ -84,7 +84,7 @@ class ChunkRepository:
             UPDATE translation_chunks SET status = ?, translated_result_json = ?,
                 retry_count = ?, error_message = ?, context_summary = ?,
                 source_hash = ?, updated_at = ?
-            WHERE id = ?
+            WHERE article_id = ? AND id = ?
             """,
             (
                 chunk.translation_status.value,
@@ -93,11 +93,12 @@ class ChunkRepository:
                     if chunk.translated_result
                     else None
                 ),
-                getattr(chunk, "retry_count", 0),
-                getattr(chunk, "error_message", None),
+                chunk.retry_count,
+                chunk.error_message,
                 chunk.previous_context,
                 source_hash(chunk.source_text),
                 _now(),
+                chunk.article_id,
                 chunk.chunk_id,
             ),
         )
