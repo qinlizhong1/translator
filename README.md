@@ -88,4 +88,4 @@ tech-article-translator translate article.md -o out --no-db --mock
 - 程序中断(Ctrl-C/崩溃)后任务保留在库中,`--resume` 恢复;孤儿 PROCESSING 分段自动重置重跑。
 - SQLite 支持版本迁移(`data/database/tat.sqlite3`),API Key 不入库、不入日志。
 
-详细文档见 `docs/`。
+文档:[安装](docs/installation.md) · [使用](docs/usage.md) · [配置](docs/configuration.md) · [故障排查](docs/troubleshooting.md) · [架构](docs/architecture.md) · [数据库](docs/database.md) · [流水线](docs/translation_pipeline.md) · [测试](docs/testing.md) · [开发计划](docs/development_plan.md) · [验收报告](docs/acceptance_report.md)
