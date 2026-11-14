@@ -323,6 +323,89 @@ class AppService:
         if event is not None:
             event.set()
 
+    async def run_quality_checks(
+        self,
+        article_id: str,
+        with_semantic: bool = False,
+        provider=None,
+        source_dir=None,
+    ) -> dict:
+        """Spec 十二: deterministic checks (+ optional AI suggestions).
+
+        Runs inside CHECKING status; results persisted under
+        app_settings["quality:{article_id}"].
+        """
+        from tech_article_translator.models.task import TranslationTaskStatus
+        from tech_article_translator.translation.quality_checker import QualityChecker
+        from tech_article_translator.translation.semantic_checker import SemanticChecker
+        from tech_article_translator.translation.terminology_checker import (
+            TerminologyConsistencyChecker,
+        )
+
+        task = await self.tasks.latest_for_article(article_id)
+        if task is not None:
+            task.status = TranslationTaskStatus.CHECKING
+            await self.tasks.update(task)
+
+        article = await self.articles.get(article_id)
+        if article is None:
+            raise ValueError(f"article not found: {article_id}")
+        original = self._parse(article.original_content)
+        translated = await self.nodes.load_document(article_id)
+        manual_edits = {n.node_id for n in translated.nodes if n.is_manually_edited}
+        if source_dir is None and article.source_path:
+            from pathlib import Path
+
+            source_dir = Path(article.source_path).parent
+
+        quality = QualityChecker().check(
+            original, translated, manual_edits=manual_edits, source_dir=source_dir
+        )
+        terminology = await self.terminology_repo.list_entries(enabled=True)
+        terminology_issues = TerminologyConsistencyChecker().check(
+            original, translated, terminology
+        )
+        semantic = []
+        if with_semantic and provider is not None:
+            semantic = await SemanticChecker(provider=provider).check(
+                original, translated, terminology
+            )
+
+        report = {
+            "passed": quality.passed,
+            "structure": [
+                {"code": i.code, "severity": i.severity, "node_id": i.node_id, "message": i.message}
+                for i in quality.issues
+            ],
+            "terminology_issues": [
+                {"code": i.code, "severity": i.severity, "node_id": i.node_id, "message": i.message}
+                for i in terminology_issues
+            ],
+            "semantic": [
+                {
+                    "node_id": i.node_id, "type": i.type, "source": i.source,
+                    "current": i.current, "suggestion": i.suggestion, "severity": i.severity,
+                }
+                for i in semantic
+            ],
+        }
+        errors = [i for i in quality.issues if i.severity == "error"]
+        high = [i for i in semantic if i.severity == "high"]
+        report["quality_summary"] = (
+            "fail" if errors else ("warn" if high or semantic or quality.issues else "good")
+        )
+        await self.settings.set(f"quality:{article_id}", report)
+
+        if task is not None:
+            task.status = TranslationTaskStatus.COMPLETED
+            await self.tasks.update(task)
+        return report
+
+    def _parse(self, text: str):
+        from tech_article_translator.parsers import MarkdownParser
+
+        return MarkdownParser().parse(text)
+
     async def get_setting(self, key, default=None):
         return await self.settings.get(key, default)
 
@@ -370,13 +453,13 @@ class AppService:
 
     async def import_terminology_csv(self, path) -> int:
         manager = TerminologyManager()
-        count = manager.import_csv(_as_path(path))
+        count = manager.import_csv(self._as_path(path))
         await self.terminology_repo.upsert(manager.list_entries())
         return count
 
     async def export_terminology_csv(self, path) -> int:
         manager = await self.terminology_repo.to_manager()
-        return manager.export_csv(_as_path(path))
+        return manager.export_csv(self._as_path(path))
 
     async def detect_conflicts(self):
         manager = await self.terminology_repo.to_manager()
@@ -385,8 +468,3 @@ class AppService:
             for a, b in manager.detect_conflicts()
         ]
 
-
-def _as_path(path):
-    from pathlib import Path
-
-    return Path(path)

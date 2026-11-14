@@ -166,3 +166,20 @@ class TestConfigCommand:
         monkeypatch.setattr(secrets_module, "get_api_key", lambda provider: None)
         code = main(["translate", "/nonexistent.md", "--provider", "openai"])
         assert code != 0
+
+
+class TestCheckCommand:
+    def test_check_after_translate(self, sample_article_path, tmp_path, capsys):
+        db_path = tmp_path / "check.sqlite3"
+        code, _ = run_translate(tmp_path, input_path=sample_article_path, db_path=db_path)
+        assert code == 0
+        code = main(["check", str(sample_article_path), "--db", str(db_path)])
+        assert code == 0
+        out = capsys.readouterr().out
+        assert "质量结论" in out
+
+    def test_check_untranslated_fails(self, tmp_path):
+        article = tmp_path / "fresh.md"
+        article.write_text("# New\n\nUntranslated.\n", encoding="utf-8")
+        code = main(["check", str(article), "--db", str(tmp_path / "none.sqlite3")])
+        assert code == 1

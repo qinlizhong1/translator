@@ -448,6 +448,55 @@ def cmd_gui(args) -> int:
     return code
 
 
+def cmd_check(args) -> int:
+    _load_dotenv()
+    setup_logging()
+
+    async def run():
+        from tech_article_translator.storage.repositories.article_repo import ArticleRepository
+        from tech_article_translator.ui.services import AppService
+
+        db_path = Path(args.db) if args.db else AppSettings().database_path
+        db = Database(db_path)
+        await db.connect()
+        try:
+            await db.migrate()
+            text = _read_input(args.input)
+            article = await ArticleRepository(db).find_by_hash(compute_content_hash(text))
+            if article is None:
+                print("该文章尚未翻译入库,请先运行 translate。")
+                return None
+            service = AppService(db)
+            provider = None
+            if args.semantic:
+                provider = _build_provider(args)
+            report = await service.run_quality_checks(
+                article.id, with_semantic=args.semantic, provider=provider
+            )
+            print(f"文章:{article.id}《{article.title}》")
+            print(f"质量结论:{report['quality_summary']}(passed={report['passed']})")
+            for issue in report["structure"]:
+                print(f"  [结构/{issue['severity']}] {issue['code']} @ {issue['node_id']}: {issue['message']}")
+            for issue in report["terminology_issues"]:
+                print(f"  [术语/{issue['severity']}] {issue['code']} @ {issue['node_id']}: {issue['message']}")
+            for issue in report["semantic"]:
+                print(f"  [语义/{issue['severity']}] {issue['type']} @ {issue['node_id']}: 建议 {issue['suggestion']}")
+            if args.out:
+                Path(args.out).write_text(
+                    __import__("json").dumps(report, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                print(f"报告已写入:{args.out}")
+            return report
+        finally:
+            await db.close()
+
+    report = asyncio.run(run())
+    if report is None:
+        return 1
+    return 0 if report["passed"] else 2
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     arg_parser = argparse.ArgumentParser(
         prog="tech-article-translator",
@@ -471,6 +520,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="恢复未完成任务（可选 article_id，默认按输入内容哈希匹配）",
     )
     translate.set_defaults(func=cmd_translate)
+
+    check = sub.add_parser("check", help="质量检查(结构/图片/术语,--semantic 加语义检查)")
+    check.add_argument("input", help="原文 Markdown 路径(按内容哈希定位已译文章)")
+    check.add_argument("--semantic", action="store_true", help="调用模型做语义检查")
+    check.add_argument("--provider", default="openai", choices=["openai", "deepseek", "mock"])
+    check.add_argument("--mock", action="store_true")
+    check.add_argument("--db", default=None)
+    check.add_argument("--out", default=None, help="报告 JSON 输出路径")
+    check.set_defaults(func=cmd_check)
 
     gui = sub.add_parser("gui", help="启动桌面界面")
     gui.add_argument("--db", default=None)
