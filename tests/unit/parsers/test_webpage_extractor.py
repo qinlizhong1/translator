@@ -96,3 +96,16 @@ class TestFetchArticle:
         with pytest.raises(ExtractionError) as exc_info:
             await extractor.fetch_article("https://site.example/empty")
         assert "HTML" in str(exc_info.value) or "Markdown" in str(exc_info.value)
+
+
+class TestBrowserHeaders:
+    @respx.mock
+    async def test_fetch_sends_browser_user_agent(self):
+        route = respx.get("https://site.example/ua").mock(
+            return_value=Response(200, text=PAGE_HTML)
+        )
+        extractor = WebpageExtractor(client_factory=no_proxy_client)
+        await extractor.fetch_article("https://site.example/ua")
+        request = route.calls.last.request
+        assert "Mozilla/5.0" in request.headers.get("user-agent", "")
+        assert "text/html" in request.headers.get("accept", "")

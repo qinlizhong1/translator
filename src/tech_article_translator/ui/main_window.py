@@ -87,7 +87,9 @@ class MainWindow(QMainWindow):
                 notify.connect(self._show_status)
 
     def _show_status(self, message: str) -> None:
-        self.statusBar().showMessage(str(message), 8000)
+        text = str(message)
+        persistent = any(word in text for word in ("失败", "拒绝", "错误"))
+        self.statusBar().showMessage(text, 0 if persistent else 8000)
 
     def _on_nav_changed(self, row: int) -> None:
         if 0 <= row < len(self._page_keys):

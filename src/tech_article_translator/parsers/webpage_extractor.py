@@ -13,6 +13,16 @@ from tech_article_translator.resources.net_guard import (
     NetGuardError,
 )
 
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
 
 class ExtractionError(Exception):
     """Raised when a page cannot be extracted."""
@@ -37,9 +47,16 @@ class WebpageExtractor:
     async def fetch_article(self, url: str) -> FetchedArticle:
         async with self._client_factory() as client:
             try:
-                response = await self.guard.checked_get(url, client=client)
+                response = await self.guard.checked_get(
+                    url, client=client, headers=BROWSER_HEADERS
+                )
             except NetGuardError as error:
-                raise ExtractionError(f"网页获取被拒绝:{error};请改为导入 HTML/Markdown") from error
+                raise ExtractionError(
+                f"网页获取被拒绝:{error}。"
+                "部分站点(如 Medium)会拦截程序抓取:请在浏览器打开该网址,"
+                "Cmd+S 保存为 .html(格式选『网页,仅 HTML』),"
+                "然后在新建翻译页选择该文件导入。"
+            ) from error
         html = response.text
         return self.extract(url, html)
 

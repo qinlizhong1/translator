@@ -61,11 +61,11 @@ class NetGuard:
         timeout: float = DEFAULT_TIMEOUT,
         max_bytes: int = DEFAULT_MAX_BYTES,
         max_redirects: int = DEFAULT_MAX_REDIRECTS,
+        headers: dict | None = None,
     ) -> httpx.Response:
         current = self.validate_url(url)
         for _hop in range(max_redirects + 1):
-            content_length = None
-            response = await client.get(current, timeout=timeout)
+            response = await client.get(current, timeout=timeout, headers=headers)
             if response.has_redirect_location:
                 location = response.headers.get("location", "")
                 next_url = str(httpx.URL(current).join(location))
