@@ -242,6 +242,7 @@ class NewTranslationPage(QWidget):
         if not args.get("url") and not args["text"].strip():
             self.notify.emit("请先填写 URL、选择文件或粘贴文本")
             return
+        output_dir = self.output_dir_edit.text().strip()
         is_polish = "润色" in self.mode_combo.currentText()
         if is_polish:
             self._start_polish(args, output_dir)
@@ -250,7 +251,6 @@ class NewTranslationPage(QWidget):
 
         provider = self._build_provider(args["provider_name"])
         url = args.get("url") or None
-        output_dir = self.output_dir_edit.text().strip()
 
         image_mode = args.get("image_mode", "keep")
 
