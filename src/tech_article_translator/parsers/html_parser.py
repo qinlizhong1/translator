@@ -93,37 +93,58 @@ def _inline(node) -> str:
 
 
 def _img_url(tag) -> str:
-    """Prefer original CDN URL from srcset/data-src when src is a local
-    _files/ path from a saved webpage."""
+    """Recover the original CDN URL for images saved as local _files/ paths.
+
+    Chrome's "Save Complete" rewrites <img src> to local paths but leaves
+    <picture><source srcset> and some data attributes intact. Priority:
+    1. Sibling <source> srcset inside <picture> (non-webp preferred)
+    2. The img's own srcset / data-srcset
+    3. data-src attribute
+    """
     src = tag.get("src", "")
     if not src or "_files/" not in src:
         return src
 
+    # Chrome doesn't rewrite <source> srcset inside <picture>
+    parent = tag.parent
+    if parent is not None and parent.name == "picture":
+        for source in parent.find_all("source"):
+            url = _best_srcset_url(source.get("srcset", ""))
+            if url:
+                mime = source.get("type", "")
+                if "webp" not in mime:
+                    return url  # prefer non-webp (jpeg/png)
+
     for attr in ("srcset", "data-srcset"):
-        srcset = tag.get(attr, "")
-        if not srcset:
-            continue
-        best_url = ""
-        best_width = 0
-        for part in srcset.split(","):
-            pieces = part.strip().split()
-            if not pieces:
-                continue
-            url = pieces[0]
-            width = 0
-            if len(pieces) > 1 and pieces[1].endswith("w"):
-                try:
-                    width = int(pieces[1].rstrip("w"))
-                except ValueError:
-                    pass
-            if width >= best_width and url.startswith("http"):
-                best_url = url
-                best_width = width
-        if best_url:
-            return best_url
+        url = _best_srcset_url(tag.get(attr, ""))
+        if url:
+            return url
 
     data_src = tag.get("data-src", "")
     if data_src and data_src.startswith("http"):
         return data_src
 
     return src
+
+
+def _best_srcset_url(srcset: str) -> str:
+    """Pick the highest-width http URL from a srcset string."""
+    if not srcset:
+        return ""
+    best_url = ""
+    best_width = 0
+    for part in srcset.split(","):
+        pieces = part.strip().split()
+        if not pieces:
+            continue
+        url = pieces[0]
+        width = 0
+        if len(pieces) > 1 and pieces[1].endswith("w"):
+            try:
+                width = int(pieces[1].rstrip("w"))
+            except ValueError:
+                pass
+        if width >= best_width and url.startswith("http"):
+            best_url = url
+            best_width = width
+    return best_url
