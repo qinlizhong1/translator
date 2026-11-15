@@ -321,7 +321,9 @@ class NewTranslationPage(QWidget):
                 else:
                     text = args["text"]
                     title = args["title_hint"]
-                return await self.service.start_polishing(
+                from tech_article_translator.models import compute_content_hash
+
+                await self.service.start_polishing(
                     text=text,
                     title_hint=title,
                     source_path=args["source_path"],
@@ -330,10 +332,27 @@ class NewTranslationPage(QWidget):
                     model_name=getattr(provider.config, "model", args["provider_name"]),
                     level=level,
                 )
+                article_id = f"p-{compute_content_hash(text)[:12]}"
+                return article_id
 
             return run()
 
-        self.bridge.submit(factory, lambda _r: self.notify.emit("润色完成"), self._on_error)
+        def on_done(article_id):
+            self.notify.emit("润色完成")
+            if output_dir and article_id:
+                export = getattr(self.service, "export_article", None)
+                if export:
+
+                    def export_factory():
+                        return export(article_id, output_dir)
+
+                    def done(result):
+                        if getattr(result, "md_path", None) is not None:
+                            self.notify.emit(f"润色结果已导出:{result.md_path}")
+
+                    self.bridge.submit(export_factory, done, lambda _e: None)
+
+        self.bridge.submit(factory, on_done, self._on_error)
         self.navigate.emit("tasks")
 
     @staticmethod
