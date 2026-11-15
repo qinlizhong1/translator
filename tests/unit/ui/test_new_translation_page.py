@@ -32,6 +32,9 @@ class FakeService:
     async def set_setting(self, key, value):
         pass
 
+    async def get_setting(self, key, default=None):
+        return default
+
     async def start_translation(self, **kwargs):
         self.calls.append(kwargs)
         return "result"
@@ -88,11 +91,10 @@ def test_start_submits_and_navigates(qtbot, md_file):
     with qtbot.waitSignal(page.navigate, timeout=1000) as blocker:
         page.start_button.click()
     assert blocker.args == ["tasks"]
-    assert len(bridge.submissions) == 1
-    # running the captured factory hits the fake service
     import asyncio
 
-    asyncio.run(bridge.submissions[0]())
+    # 最后一次提交是翻译工厂(首次提交是构造时的默认输出目录加载)
+    asyncio.run(bridge.submissions[-1]())
     assert service.calls and service.calls[0]["provider_name"] == "mock"
 
 

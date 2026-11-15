@@ -28,6 +28,9 @@ class FakeService:
     async def set_setting(self, key, value):
         self.settings[key] = value
 
+    async def get_setting(self, key, default=None):
+        return self.settings.get(key, default)
+
     async def start_translation(self, **kwargs):
         self.start_calls.append(kwargs)
         return "ok"

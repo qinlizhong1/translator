@@ -120,6 +120,9 @@ class TestUiUrlFlow:
             async def set_setting(self, key, value):
                 pass
 
+            async def get_setting(self, key, default=None):
+                return default
+
             async def fetch_url(self, url):
                 calls.append(("fetch", url))
                 from tech_article_translator.parsers.webpage_extractor import FetchedArticle
@@ -145,9 +148,10 @@ class TestUiUrlFlow:
         page.provider_combo.setCurrentText("Mock(测试)")
         page.start_button.click()
 
-        assert calls[0] == ("fetch", "https://site.example/a")
-        assert calls[1][0] == "start"
-        assert calls[1][1] == "Fetched Title"
+        fetch_calls = [c for c in calls if c[0] == "fetch"]
+        start_calls_ = [c for c in calls if c[0] == "start"]
+        assert fetch_calls == [("fetch", "https://site.example/a")]
+        assert start_calls_ and start_calls_[0][1] == "Fetched Title"
 
     def test_provider_combo_has_glm(self, qtbot):
         import os

@@ -79,6 +79,14 @@ class NewTranslationPage(QWidget):
         self.target_tokens.setRange(500, 60000)
         self.target_tokens.setValue(2800)
         options.addRow("每段目标 Token", self.target_tokens)
+
+        output_row = QHBoxLayout()
+        self.output_dir_edit = QLineEdit()
+        self.output_dir_edit.setPlaceholderText("译文导出目录(翻译完成后自动导出)")
+        self.browse_button = QPushButton("浏览…")
+        output_row.addWidget(self.output_dir_edit, 1)
+        output_row.addWidget(self.browse_button)
+        options.addRow("输出目录", output_row)
         layout.addLayout(options)
 
         actions = QHBoxLayout()
@@ -90,7 +98,29 @@ class NewTranslationPage(QWidget):
 
         self.setAcceptDrops(True)
         self.file_button.clicked.connect(self._pick_file)
+        self.browse_button.clicked.connect(self._browse_output_dir)
         self.start_button.clicked.connect(self._start)
+        self._load_default_output_dir()
+
+    def _load_default_output_dir(self) -> None:
+        default = "data/exports"
+        if self.bridge is None:
+            self.output_dir_edit.setText(default)
+            return
+
+        def factory():
+            return self.service.get_setting("export_dir", default)
+
+        def done(value):
+            self.output_dir_edit.setText(value or default)
+
+        self.bridge.submit(factory, done, lambda _e: None)
+
+    def _browse_output_dir(self) -> None:
+        current = self.output_dir_edit.text().strip() or ""
+        directory = QFileDialog.getExistingDirectory(self, "选择译文输出目录", current)
+        if directory:
+            self.output_dir_edit.setText(directory)
 
     def dragEnterEvent(self, event):  # noqa: N802 — Qt naming
         if event.mimeData().hasUrls():
@@ -163,19 +193,24 @@ class NewTranslationPage(QWidget):
 
         provider = self._build_provider(args["provider_name"])
         url = args.get("url") or None
+        output_dir = self.output_dir_edit.text().strip()
 
         image_mode = args.get("image_mode", "keep")
 
         def factory():
             async def run():
                 await self.service.set_setting("image_mode", image_mode)
+                if output_dir:
+                    await self.service.set_setting("export_dir", output_dir)
+                from tech_article_translator.models import compute_content_hash
+
                 text = args["text"]
                 title = args["title_hint"]
                 if url:
                     article = await self.service.fetch_url(url)
                     text = article.markdown + "\n"
                     title = article.title
-                return await self.service.start_translation(
+                result = await self.service.start_translation(
                     text=text,
                     title_hint=title,
                     source_path=args["source_path"],
@@ -186,10 +221,29 @@ class NewTranslationPage(QWidget):
                     target_tokens=args["target_tokens"],
                     cancel_event=asyncio.Event(),
                 )
+                article_id = f"a-{compute_content_hash(text)[:12]}"
+                return result, article_id
 
             return run()
 
-        self.bridge.submit(factory, lambda _result: None, self._on_error)
+        def on_done(payload):
+            if not output_dir or payload is None:
+                return
+            _result, article_id = payload
+            export = getattr(self.service, "export_article", None)
+            if export is None:
+                return
+
+            def export_factory():
+                return export(article_id, output_dir)
+
+            def done(export_result):
+                if getattr(export_result, "md_path", None) is not None:
+                    self.notify.emit(f"译文已自动导出:{export_result.md_path}")
+
+            self.bridge.submit(export_factory, done, lambda _e: None)
+
+        self.bridge.submit(factory, on_done, self._on_error)
         self.navigate.emit("tasks")
 
     @staticmethod
