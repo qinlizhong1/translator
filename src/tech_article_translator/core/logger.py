@@ -19,7 +19,11 @@ def setup_logging(level: str = "INFO", log_dir: Path | None = None) -> None:
         console.setFormatter(formatter)
         root.addHandler(console)
 
-    if log_dir is not None and not any(isinstance(h, RotatingFileHandler) for h in root.handlers):
+    if log_dir is not None and not any(
+        isinstance(h, RotatingFileHandler)
+        and getattr(h, "baseFilename", "").rsplit("/", 1)[0] == str(log_dir)
+        for h in root.handlers
+    ):
         log_dir.mkdir(parents=True, exist_ok=True)
         file_handler = RotatingFileHandler(
             log_dir / "tat.log",

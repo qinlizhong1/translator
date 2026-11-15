@@ -5,6 +5,7 @@ AppService methods submitted onto the AsyncBridge.
 """
 
 import uuid
+from pathlib import Path
 from dataclasses import dataclass
 
 from tech_article_translator.core.config import EngineConfig
@@ -482,13 +483,13 @@ class AppService:
 
     async def import_terminology_csv(self, path) -> int:
         manager = TerminologyManager()
-        count = manager.import_csv(self._as_path(path))
+        count = manager.import_csv(Path(path))
         await self.terminology_repo.upsert(manager.list_entries())
         return count
 
     async def export_terminology_csv(self, path) -> int:
         manager = await self.terminology_repo.to_manager()
-        return manager.export_csv(self._as_path(path))
+        return manager.export_csv(Path(path))
 
     async def detect_conflicts(self):
         manager = await self.terminology_repo.to_manager()

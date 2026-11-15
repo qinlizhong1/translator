@@ -517,7 +517,7 @@ def cmd_config(args) -> int:
 
 def cmd_gui(args) -> int:
     _load_dotenv()
-    setup_logging()
+    setup_logging(log_dir=AppSettings().log_dir)
     from PySide6.QtWidgets import QApplication
 
     from tech_article_translator.storage.database import Database
