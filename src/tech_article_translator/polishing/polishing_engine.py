@@ -93,6 +93,14 @@ class PolishingEngine:
             if not original_text.strip():
                 continue
 
+            # 润色模式只处理含中文的节点;纯英文段落属于"未翻译"
+            # 而非"待润色",跳过以避免 L1 误拒
+            import re as _re
+
+            if not _re.search(r"[一-鿿]", original_text):
+                node.translation_status = NodeTranslationStatus.SKIPPED
+                continue
+
             context = self._build_context(doc, analysis, node, index, top_nodes)
             system, user = self.prompt_manager.build_polish_prompt(
                 original_text, context, self.level
