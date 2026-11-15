@@ -157,9 +157,15 @@ def sanitize_filename(name: str) -> str:
 
 
 def translated_title(doc: ParsedDocument) -> str | None:
-    """First heading's translated text, falling back to original."""
-    for node in doc.top_level_nodes:
-        if node.node_type == NodeType.HEADING:
+    """Best heading for the filename: prefer level-1 (article title),
+    then any heading, translated over original."""
+    headings = [n for n in doc.top_level_nodes if n.node_type == NodeType.HEADING]
+    for preference in (1, None):
+        for node in headings:
+            if preference is not None and node.meta.get("level") != preference:
+                continue
             content = node.translated_content or node.raw
-            return content.lstrip("#").strip() or None
+            title = content.lstrip("#").strip()
+            if title and not title.startswith("!"):
+                return title
     return None
