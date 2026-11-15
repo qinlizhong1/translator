@@ -21,7 +21,7 @@ class ChunkStatus(str, Enum):
 class ChunkConfig(BaseModel):
     max_input_tokens: int = 60000
     max_output_tokens: int = 8192
-    target_tokens_per_chunk: int = 2800
+    target_tokens_per_chunk: int = 3800
     min_chunk_tokens: int = 200
     context_summary_chars: int = 1200
     max_concurrency: int = 1

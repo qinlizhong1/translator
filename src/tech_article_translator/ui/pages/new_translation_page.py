@@ -77,7 +77,7 @@ class NewTranslationPage(QWidget):
 
         self.target_tokens = QSpinBox()
         self.target_tokens.setRange(500, 60000)
-        self.target_tokens.setValue(2800)
+        self.target_tokens.setValue(3800)
         options.addRow("每段目标 Token", self.target_tokens)
 
         output_row = QHBoxLayout()

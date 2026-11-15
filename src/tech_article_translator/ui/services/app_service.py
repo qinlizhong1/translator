@@ -119,7 +119,7 @@ class AppService:
         provider_name: str,
         model_name: str,
         style: str = "professional",
-        target_tokens: int = 2800,
+        target_tokens: int = 3800,
         max_attempts: int = 3,
     ) -> TranslationTaskManager:
         return TranslationTaskManager(
@@ -141,7 +141,7 @@ class AppService:
         provider_name: str,
         model_name: str,
         style: str = "professional",
-        target_tokens: int = 2800,
+        target_tokens: int = 3800,
         cancel_event=None,
         progress_callback=None,
     ):
@@ -275,7 +275,7 @@ class AppService:
             n.node_id: n.translated_content
             for n in await self.nodes.load_for_article(article_id)
         }
-        chunker = Chunker(ChunkConfig(target_tokens_per_chunk=2800))
+        chunker = Chunker(ChunkConfig(target_tokens_per_chunk=3800))
         chunks = chunker.build_chunks_for_nodes(doc, article_id, [target])
         engine = TranslationEngine(
             provider=provider,

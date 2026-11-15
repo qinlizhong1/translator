@@ -611,7 +611,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     translate.add_argument("--mock", action="store_true", help="使用 Mock Provider")
     translate.add_argument("--style", default="professional", choices=STYLES)
     translate.add_argument("--custom-prompt", default=None, help="自定义提示词文件（配合 --style custom）")
-    translate.add_argument("--target-tokens", type=int, default=2800, help="每分段目标 token 数")
+    translate.add_argument("--target-tokens", type=int, default=3800, help="每分段目标 token 数")
     translate.add_argument("--max-input-tokens", type=int, default=60000)
     translate.add_argument("--db", default=None, help="SQLite 路径（默认 data/database/tat.sqlite3）")
     translate.add_argument("--no-db", action="store_true", help="不落库，直接翻译（Phase 1 行为）")

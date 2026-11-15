@@ -149,7 +149,7 @@ class TestTranslationModels:
     def test_chunk_config_defaults(self):
         config = ChunkConfig()
         assert config.max_input_tokens == 60000
-        assert config.target_tokens_per_chunk == 2800
+        assert config.target_tokens_per_chunk == 3800
         assert config.max_concurrency == 1
 
 

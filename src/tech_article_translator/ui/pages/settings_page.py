@@ -36,7 +36,7 @@ class SettingsPage(QWidget):
 
         self.target_tokens_spin = QSpinBox()
         self.target_tokens_spin.setRange(500, 60000)
-        self.target_tokens_spin.setValue(2800)
+        self.target_tokens_spin.setValue(3800)
         form.addRow("每段目标 Token", self.target_tokens_spin)
 
         self.export_dir_edit = QLineEdit()
@@ -61,7 +61,7 @@ class SettingsPage(QWidget):
     async def _load(self):
         return {
             "style": await self.service.get_setting("style", "professional"),
-            "target_tokens": await self.service.get_setting("target_tokens", 2800),
+            "target_tokens": await self.service.get_setting("target_tokens", 3800),
             "export_dir": await self.service.get_setting("export_dir", ""),
         }
 
@@ -69,7 +69,7 @@ class SettingsPage(QWidget):
         for label, code in STYLES.items():
             if code == values.get("style"):
                 self.style_combo.setCurrentText(label)
-        self.target_tokens_spin.setValue(int(values.get("target_tokens", 2800)))
+        self.target_tokens_spin.setValue(int(values.get("target_tokens", 3800)))
         self.export_dir_edit.setText(values.get("export_dir", "") or "")
 
     def _save(self) -> None:
