@@ -101,6 +101,24 @@ class NewTranslationPage(QWidget):
         self.browse_button.clicked.connect(self._browse_output_dir)
         self.start_button.clicked.connect(self._start)
         self._load_default_output_dir()
+        self._load_default_provider()
+
+    def _load_default_provider(self) -> None:
+        if self.bridge is None:
+            return
+
+        def factory():
+            return self.service.get_setting("default_provider", None)
+
+        def done(name):
+            if not name:
+                return
+            for label, value in PROVIDER_ITEMS.items():
+                if value == name:
+                    self.provider_combo.setCurrentText(label)
+                    return
+
+        self.bridge.submit(factory, done, lambda _e: None)
 
     def _load_default_output_dir(self) -> None:
         default = "data/exports"

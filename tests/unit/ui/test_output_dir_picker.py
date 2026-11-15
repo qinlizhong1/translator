@@ -96,3 +96,15 @@ def test_start_auto_exports_to_output_dir_after_success(qtbot):
 
     expected_article = f"a-{compute_content_hash(text)[:12]}"
     assert service.exports == [(expected_article, "/tmp/out-choice")]
+
+
+def test_provider_combo_defaults_to_configured_provider(qtbot):
+    service = FakeService()
+    service.settings["default_provider"] = "deepseek"
+    page, _ = make_page(qtbot, service=service)
+    assert "DeepSeek" in page.provider_combo.currentText()
+
+
+def test_provider_combo_falls_back_to_mock_without_setting(qtbot):
+    page, _ = make_page(qtbot)
+    assert "Mock" in page.provider_combo.currentText()
