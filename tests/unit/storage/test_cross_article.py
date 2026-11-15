@@ -108,7 +108,7 @@ async def test_v1_to_v2_migration_preserves_rows(tmp_path):
     database = Database(db_path)
     await database.connect()
     version = await database.migrate()
-    assert version == 2
+    assert version == 3
     row = await database.fetch_one(
         "SELECT translated_content FROM document_nodes WHERE article_id='a-old' AND id='n0001'"
     )
