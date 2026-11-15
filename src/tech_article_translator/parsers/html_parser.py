@@ -42,7 +42,7 @@ def _via_soup(html: str) -> str:
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript"]):
+    for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript", "source", "template"]):
         tag.decompose()
 
     lines: list[str] = []

@@ -95,11 +95,17 @@ class PolishingEngine:
             if not original_text.strip():
                 continue
 
-            # 润色模式只处理含中文的节点;纯英文段落属于"未翻译"
-            # 而非"待润色",跳过以避免 L1 误拒
             import re as _re
 
+            # 跳过纯英文节点(未翻译,非润色目标)
             if not _re.search(r"[一-鿿]", original_text):
+                node.translation_status = NodeTranslationStatus.SKIPPED
+                continue
+
+            # 跳过超短非 heading 节点(Medium UI 碎片:"更多的"/"听"/"53"等)
+            # 这些不是正文,润色只会导致内容重复和 API 浪费
+            stripped_len = len(_re.sub(r"\s|[#*\-|>`]", "", original_text))
+            if node.node_type != NodeType.HEADING and stripped_len < 5:
                 node.translation_status = NodeTranslationStatus.SKIPPED
                 continue
 
@@ -134,6 +140,27 @@ class PolishingEngine:
                     _result = on_chunk_done(node, outcome)
                     if hasattr(_result, '__await__'):
                         await _result
+                continue
+
+            # 长度比例校验:润色结果不能是原文的 3 倍以上(防止短碎片被扩展成段落)
+            orig_stripped = _re.sub(r"\s|[#*\-|>`]", "", original_text)
+            pol_stripped = _re.sub(r"\s|[#*\-|>`]", "", polished)
+            if orig_stripped and len(pol_stripped) > len(orig_stripped) * 3:
+                logger.info(
+                    "node %s rejected: polished %d chars vs original %d chars (>3x)",
+                    node.node_id, len(pol_stripped), len(orig_stripped),
+                )
+                result.guard_rejections += 1
+                outcome = PolishChunkOutcome(
+                    node.node_id, ChunkStatus.FAILED,
+                    issues=[f"length_ratio:{len(pol_stripped)}/{len(orig_stripped)}"],
+                )
+                result.outcomes.append(outcome)
+                result.failed_nodes += 1
+                if on_chunk_done:
+                    _r = on_chunk_done(node, outcome)
+                    if hasattr(_r, "__await__"):
+                        await _r
                 continue
 
             guard_result = self.guard_l1.check(original_text, polished, terminology)
