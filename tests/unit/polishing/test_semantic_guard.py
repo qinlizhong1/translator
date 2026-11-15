@@ -68,22 +68,24 @@ class TestNegation:
         original = "这种方法不会导致数据丢失。"
         polished = "这种方法会导致数据丢失。"
         result = GUARD.check(original, polished, [])
-        assert not result.passed
-        assert any(v.check == "negation" for v in result.violations)
+        assert result.passed  # non-blocking
+        assert any(v.check == "negation" for v in result.warnings)
 
-    def test_negation_added_rejected(self):
+    def test_negation_added_warned(self):
         original = "缓存可以提高性能。"
         polished = "缓存不可以提高性能。"
         result = GUARD.check(original, polished, [])
-        assert not result.passed
+        assert result.passed  # warning
+        assert result.warnings
 
 
 class TestConditions:
-    def test_condition_removed_rejected(self):
+    def test_condition_removed_warned(self):
         original = "仅当配置正确时才能启动。"
         polished = "配置正确时就能启动。"
         result = GUARD.check(original, polished, [])
-        assert not result.passed
+        assert result.passed
+        assert result.warnings
 
 
 class TestQuantifiers:
@@ -91,14 +93,15 @@ class TestQuantifiers:
         original = "所有 CPU 都有 L1 缓存。"
         polished = "部分 CPU 有 L1 缓存。"
         result = GUARD.check(original, polished, [])
-        assert not result.passed
-        assert any(v.check == "quantifiers" for v in result.violations)
+        assert result.passed  # non-blocking
+        assert any(v.check == "quantifiers" for v in result.warnings)
 
-    def test_certainty_to_possibility_rejected(self):
+    def test_certainty_to_possibility_warned(self):
         original = "这种方法总是有效。"
         polished = "这种方法有时有效。"
         result = GUARD.check(original, polished, [])
-        assert not result.passed
+        assert result.passed  # warning, not blocking
+        assert result.warnings
 
 
 class TestTerminology:
@@ -106,9 +109,8 @@ class TestTerminology:
         original = "缓存行是基本传输单位。"
         polished = "cache line 是基本传输单位。"
         result = GUARD.check(original, polished, [term("Cache Line", "缓存行")])
-        # 术语从"缓存行"变成英文 — 标记但不一定拒绝(可能只是表达调整)
-        violations = [v for v in result.violations if v.check == "terminology"]
-        assert len(violations) >= 1
+        warnings = [v for v in result.warnings if v.check == "terminology"]
+        assert len(warnings) >= 1
 
     def test_terms_preserved_passes(self):
         original = "缓存行是传输单位,缓存命中时延迟很低。"

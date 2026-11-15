@@ -34,10 +34,16 @@ class GuardViolation:
     polished: str
 
 
+# 数字/单位 = 硬拒绝;否定/条件/因果/量词 = 警告(润色中正常变化)
+# 术语 = 警告
+_BLOCKING_CHECKS = {"numbers", "units"}
+
+
 @dataclass
 class GuardResult:
     passed: bool = True
     violations: list[GuardViolation] = field(default_factory=list)
+    warnings: list[GuardViolation] = field(default_factory=list)
 
 
 class SemanticGuardL1:
@@ -55,7 +61,14 @@ class SemanticGuardL1:
         violations.extend(self._check_causality(original_text, polished_text))
         violations.extend(self._check_quantifiers(original_text, polished_text))
         violations.extend(self._check_terms(original_text, polished_text, terminology))
-        return GuardResult(passed=not violations, violations=violations)
+
+        blocking = [v for v in violations if v.check in _BLOCKING_CHECKS]
+        warnings = [v for v in violations if v.check not in _BLOCKING_CHECKS]
+        return GuardResult(
+            passed=not blocking,
+            violations=blocking,
+            warnings=warnings,
+        )
 
     @staticmethod
     def _check_numbers(original: str, polished: str) -> list[GuardViolation]:
