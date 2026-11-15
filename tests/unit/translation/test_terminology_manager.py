@@ -149,3 +149,46 @@ class TestSnapshot:
         )
         snapshot = manager.snapshot_for_chunk(chunk)
         assert [t.source_term for t in snapshot] == ["Cache"]
+
+
+class TestCsvTwoColumnImport:
+    def _write(self, tmp_path, content: str):
+        path = tmp_path / "terms.csv"
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def test_chinese_headers_two_columns(self, tmp_path):
+        path = self._write(tmp_path, "英文,中文\nCache Line,缓存行\nThread,线程\n")
+        manager = TerminologyManager()
+        assert manager.import_csv(path) == 2
+        entries = {e.source_term: e for e in manager.list_entries()}
+        assert entries["Cache Line"].target_term == "缓存行"
+        assert entries["Thread"].scope.value == "global"  # 缺省作用域
+
+    def test_english_alias_headers(self, tmp_path):
+        path = self._write(tmp_path, "English,Chinese\nCache,缓存\n")
+        manager = TerminologyManager()
+        assert manager.import_csv(path) == 1
+
+    def test_headerless_two_columns(self, tmp_path):
+        path = self._write(tmp_path, "Cache Line,缓存行\nThread,线程\n")
+        manager = TerminologyManager()
+        assert manager.import_csv(path) == 2
+        assert manager.list_entries()[0].source_term == "Cache Line"
+
+    def test_headerless_first_row_is_data_not_swallowed(self, tmp_path):
+        path = self._write(tmp_path, "Cache,缓存\n")
+        manager = TerminologyManager()
+        assert manager.import_csv(path) == 1
+        assert manager.list_entries()[0].source_term == "Cache"
+
+    def test_full_standard_header_still_works(self, tmp_path):
+        path = self._write(
+            tmp_path,
+            "source_term,target_term,scope,domain,description,priority,enabled\n"
+            "Cache,缓存,global,体系结构,说明,3,true\n",
+        )
+        manager = TerminologyManager()
+        assert manager.import_csv(path) == 1
+        entry = manager.list_entries()[0]
+        assert entry.priority == 3 and entry.domain == "体系结构"

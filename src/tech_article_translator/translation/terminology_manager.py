@@ -100,25 +100,76 @@ class TerminologyManager:
         )
 
     def import_csv(self, path: Path) -> int:
+        """Tolerant import: standard 7-column header, alias headers
+        (英文/中文/English/Chinese/…), or headerless two-column files."""
+        file_path = Path(path)
+        rows = list(
+            csv.reader(file_path.open(encoding="utf-8", newline=""))
+        )
+        if not rows:
+            return 0
+
+        header_map = self._header_columns(rows[0])
+        data_rows = rows[1:] if header_map else rows
+
         count = 0
-        with Path(path).open(encoding="utf-8", newline="") as handle:
-            for index, row in enumerate(csv.DictReader(handle)):
-                try:
-                    entry = TerminologyEntry(
-                        id=f"csv-{Path(path).name}-{index}",
-                        source_term=row["source_term"].strip(),
-                        target_term=row["target_term"].strip(),
-                        scope=TerminologyScope(row.get("scope") or "global"),
-                        domain=row.get("domain") or "",
-                        description=row.get("description") or "",
-                        priority=int(row.get("priority") or 0),
-                        enabled=(row.get("enabled") or "true").lower() != "false",
-                    )
-                except (KeyError, ValueError):
-                    continue
-                self._entries[entry.id] = entry
-                count += 1
+        for index, fields in enumerate(data_rows):
+            entry = self._row_to_entry(file_path, index, fields, header_map)
+            if entry is None:
+                continue
+            self._entries[entry.id] = entry
+            count += 1
         return count
+
+    _COLUMN_ALIASES = {
+        "source": {"source_term", "source", "英文", "english", "en", "原文"},
+        "target": {"target_term", "target", "中文", "chinese", "zh", "cn", "译文"},
+        "scope": {"scope", "作用域"},
+        "domain": {"domain", "领域"},
+        "description": {"description", "说明", "描述"},
+        "priority": {"priority", "优先级"},
+        "enabled": {"enabled", "启用"},
+    }
+
+    @classmethod
+    def _header_columns(cls, first_row: list[str]) -> dict[str, int]:
+        mapping: dict[str, int] = {}
+        for column, cell in enumerate(first_row):
+            key = cell.strip().lower()
+            for field, aliases in cls._COLUMN_ALIASES.items():
+                if key in aliases and field not in mapping:
+                    mapping[field] = column
+        if "source" not in mapping or "target" not in mapping:
+            return {}
+        return mapping
+
+    def _row_to_entry(self, file_path, index, fields, header_map):
+        def pick(field: str, default: str | None = None) -> str | None:
+            if field in header_map:
+                position = header_map[field]
+                if position < len(fields):
+                    return fields[position].strip()
+            if not header_map and field in ("source", "target") and len(fields) == 2:
+                return fields[0 if field == "source" else 1].strip()
+            return default
+
+        source = pick("source")
+        target = pick("target")
+        if not source or not target:
+            return None
+        try:
+            return TerminologyEntry(
+                id=f"csv-{file_path.name}-{index}",
+                source_term=source,
+                target_term=target,
+                scope=TerminologyScope(pick("scope") or "global"),
+                domain=pick("domain") or "",
+                description=pick("description") or "",
+                priority=int(pick("priority") or 0),
+                enabled=(pick("enabled") or "true").lower() != "false",
+            )
+        except ValueError:
+            return None
 
     def export_csv(self, path: Path, scope: TerminologyScope | None = None) -> int:
         entries = self.list_entries(scope=scope)
