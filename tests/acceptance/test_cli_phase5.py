@@ -123,6 +123,9 @@ class TestUiUrlFlow:
             async def get_setting(self, key, default=None):
                 return default
 
+            async def check_duplicate(self, url, task_type='translation'):
+                return None
+
             async def fetch_url(self, url):
                 calls.append(("fetch", url))
                 from tech_article_translator.parsers.webpage_extractor import FetchedArticle

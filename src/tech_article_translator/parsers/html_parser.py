@@ -165,3 +165,51 @@ def _best_srcset_url(srcset: str) -> str:
             best_url = url
             best_width = width
     return best_url
+
+
+def extract_html_metadata(html: str) -> dict:
+    """Extract original article URL and title from HTML metadata tags."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    url = ""
+    title = ""
+    author = ""
+
+    canonical = soup.find("link", rel="canonical")
+    if canonical and canonical.get("href"):
+        url = canonical["href"]
+
+    if not url:
+        og_url = soup.find("meta", property="og:url")
+        if og_url and og_url.get("content"):
+            url = og_url["content"]
+
+    og_title = soup.find("meta", property="og:title")
+    if og_title and og_title.get("content"):
+        title = og_title["content"]
+
+    og_author = soup.find("meta", property="og:author") or soup.find("meta", attrs={"name": "author"})
+    if og_author and og_author.get("content"):
+        author = og_author["content"]
+
+    if not url or not title:
+        import json as _json
+        for script in soup.find_all("script", type="application/ld+json"):
+            try:
+                data = _json.loads(script.string or "")
+                if isinstance(data, dict):
+                    if not url and data.get("url"):
+                        url = data["url"]
+                    if not title and data.get("headline"):
+                        title = data["headline"]
+                    if not author and data.get("author"):
+                        a = data["author"]
+                        if isinstance(a, dict):
+                            author = a.get("name", "")
+                        elif isinstance(a, str):
+                            author = a
+            except (ValueError, TypeError):
+                continue
+
+    return {"url": url, "title": title, "author": author}

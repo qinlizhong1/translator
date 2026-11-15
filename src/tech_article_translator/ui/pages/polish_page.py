@@ -184,6 +184,26 @@ class PolishPage(QWidget):
                 await self.service.set_setting("polish_export_dir", output_dir)
                 await self.service.set_setting("polish_context_window", context_window)
                 run_text, run_title = text, title
+                source_url = url or None
+
+                # HTML 文件:提取原始 URL 用于查重
+                if not source_url and self.selected_path and self.selected_path.lower().endswith((".html", ".htm")):
+                    from tech_article_translator.parsers.html_parser import extract_html_metadata
+                    from pathlib import Path as P
+                    try:
+                        meta = extract_html_metadata(P(self.selected_path).read_text(encoding="utf-8"))
+                        source_url = meta.get("url") or None
+                        if meta.get("title") and not run_title:
+                            run_title = meta["title"]
+                    except Exception:
+                        pass
+
+                # 查重:同 URL + polishing + completed → 不重复处理
+                if source_url:
+                    dup = await self.service.check_duplicate(source_url, "polishing")
+                    if dup:
+                        return dup
+
                 if url:
                     article = await self.service.fetch_url(url)
                     run_text = article.markdown + "\n"
@@ -195,12 +215,20 @@ class PolishPage(QWidget):
                     model_name=getattr(provider.config, "model", provider_name),
                     level=level,
                     context_window=context_window,
+                    source_url=source_url,
                 )
+                if isinstance(dup, dict) if "dup" in dir() else False:
+                    return dup
                 article_id = f"p-{compute_content_hash(run_text)[:12]}"
                 return article_id
             return run()
 
         def on_done(article_id):
+            if isinstance(article_id, dict):
+                self.notify.emit(
+                    f"这篇文章已经润色过:《{article_id.get('title', '')[:30]}》"
+                )
+                return
             self.notify.emit("润色完成")
             if output_dir and article_id:
                 from tech_article_translator.export import MarkdownExporter

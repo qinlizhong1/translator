@@ -132,6 +132,20 @@ class AppService:
             engine_config=EngineConfig(style=style, max_attempts=max_attempts),
         )
 
+    async def check_duplicate(self, source_url: str, task_type: str = "translation") -> dict | None:
+        """Returns {"article_id","title","task_id"} if this URL already has a
+        completed task of the given type, None otherwise."""
+        if not source_url:
+            return None
+        row = await self.db.fetch_one(
+            "SELECT a.id as article_id, a.title, t.id as task_id "
+            "FROM articles a JOIN translation_tasks t ON t.article_id = a.id "
+            "WHERE a.source_url = ? AND t.status = 'completed' "
+            "AND t.task_type = ? LIMIT 1",
+            (source_url, task_type),
+        )
+        return dict(row) if row else None
+
     async def start_translation(
         self,
         text: str,
@@ -142,6 +156,7 @@ class AppService:
         model_name: str,
         style: str = "professional",
         target_tokens: int = 3800,
+        source_url: str | None = None,
         cancel_event=None,
         progress_callback=None,
     ):
@@ -152,6 +167,7 @@ class AppService:
             title=title_hint or "未命名文章",
             source_type="paste" if source_path is None else "markdown",
             source_path=source_path,
+            source_url=source_url,
             original_content=text,
             original_content_hash=content_hash,
         )
@@ -396,6 +412,7 @@ class AppService:
         model_name: str,
         level: str = "standard",
         context_window: int = 1,
+        source_url: str | None = None,
         cancel_event=None,
         progress_callback=None,
     ):
@@ -411,6 +428,7 @@ class AppService:
             title=title_hint or "未命名文章",
             source_type="paste" if source_path is None else "markdown",
             source_path=source_path,
+            source_url=source_url,
             original_content=text,
             original_content_hash=content_hash,
         )

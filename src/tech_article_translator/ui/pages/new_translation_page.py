@@ -240,6 +240,27 @@ class NewTranslationPage(QWidget):
 
                 text = args["text"]
                 title = args["title_hint"]
+                source_url = url or None
+
+                # HTML 文件:提取原始 URL 用于查重
+                if not source_url and args["source_path"] and args["source_path"].lower().endswith((".html", ".htm")):
+                    from tech_article_translator.parsers.html_parser import extract_html_metadata
+                    from pathlib import Path as P
+
+                    try:
+                        meta = extract_html_metadata(P(args["source_path"]).read_text(encoding="utf-8"))
+                        source_url = meta.get("url") or None
+                        if meta.get("title") and not title:
+                            title = meta["title"]
+                    except Exception:
+                        pass
+
+                # 查重:同 URL + 同类型 + completed → 不重复处理
+                if source_url:
+                    dup = await self.service.check_duplicate(source_url, "translation")
+                    if dup:
+                        return None, dup
+
                 if url:
                     article = await self.service.fetch_url(url)
                     text = article.markdown + "\n"
@@ -253,6 +274,7 @@ class NewTranslationPage(QWidget):
                     model_name=getattr(provider.config, "model", args["provider_name"]),
                     style=args["style"],
                     target_tokens=args["target_tokens"],
+                    source_url=source_url,
                     cancel_event=asyncio.Event(),
                 )
                 article_id = f"a-{compute_content_hash(text)[:12]}"
@@ -261,9 +283,17 @@ class NewTranslationPage(QWidget):
             return run()
 
         def on_done(payload):
-            if not output_dir or payload is None:
+            if payload is None:
                 return
             _result, article_id = payload
+            if isinstance(article_id, dict):
+                self.notify.emit(
+                    f"这篇文章已经翻译过:《{article_id.get('title', '')[:30]}》"
+                    f"(URL: {article_id.get('article_id', '')})"
+                )
+                return
+            if not output_dir:
+                return
             export = getattr(self.service, "export_article", None)
             if export is None:
                 return
