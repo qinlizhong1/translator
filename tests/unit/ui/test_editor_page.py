@@ -59,7 +59,7 @@ class FakeService:
         from pathlib import Path
 
         self.exports.append((article_id, Path(out_dir)))
-        return ER(Path(out_dir) / "article.zh-CN.md", Path(out_dir) / "report.json", {}, "ok")
+        return ER(Path(out_dir) / "article.md", Path(out_dir) / "report.json", {}, "ok")
 
 
 def make_page(qtbot, service):

@@ -38,7 +38,7 @@ class TestHtmlImport:
             "--mock", "--db", str(db),
         ])
         assert code == 0
-        text = next(out.glob("*.zh-CN.md")).read_text(encoding="utf-8")
+        text = next(out.glob("*.md")).read_text(encoding="utf-8")
         assert "Guide" in text.splitlines()[1]  # 标题行(mock 词典会替换 Cache)
         assert "https://example.com/x" in text
         assert "https://cdn.example.com/img.png" in text
@@ -84,14 +84,14 @@ class TestImagesAndZip:
         assert code == 0
         images = list((out / "images").glob("img-*.png"))
         assert images, "downloaded file missing"
-        final_md = next(out.glob("*.zh-CN.md")).read_text(encoding="utf-8")
+        final_md = next(out.glob("*.md")).read_text(encoding="utf-8")
         assert "cdn.example.com" not in final_md
         assert "images/img-" in final_md
         zip_path = out / "article.zip"
         assert zip_path.exists()
         with zipfile.ZipFile(zip_path) as zf:
             names = set(zf.namelist())
-        assert any(n.endswith(".zh-CN.md") for n in names)
+        assert any(n.endswith(".md") for n in names)
         assert any(name.startswith("images/") for name in names)
 
     def test_images_keep_by_default(self, tmp_path):
@@ -103,7 +103,7 @@ class TestImagesAndZip:
             "--mock", "--db", str(tmp_path / "keep.sqlite3"),
         ])
         assert code == 0
-        assert "https://cdn.example.com/keep.png" in next(out.glob("*.zh-CN.md")).read_text(encoding="utf-8")
+        assert "https://cdn.example.com/keep.png" in next(out.glob("*.md")).read_text(encoding="utf-8")
         assert not (out / "article.zip").exists()
 
 

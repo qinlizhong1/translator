@@ -37,7 +37,7 @@ class TestExport:
         assert result.md_path is not None
         assert result.md_path.exists()
         assert result.report_path.exists()
-        assert result.md_path.name == "article.zh-CN.md"
+        assert result.md_path.name == "article.md"
         assert result.integrity == "ok"
 
     def test_untranslated_nodes_kept_original(self, tmp_path):
@@ -87,7 +87,7 @@ class TestTitleFilename:
     def test_custom_filename_used(self, tmp_path):
         doc = MarkdownParser().parse("# Hello\n\nWorld\n")
         result = MarkdownExporter().export(doc, tmp_path, filename="Kafka 投递语义")
-        assert result.md_path.name == "Kafka 投递语义.zh-CN.md"
+        assert result.md_path.name == "Kafka 投递语义.md"
 
     def test_filename_sanitized(self, tmp_path):
         doc = MarkdownParser().parse("# Hello\n\nWorld\n")
@@ -96,12 +96,12 @@ class TestTitleFilename:
         )
         assert "/" not in result.md_path.name
         assert ":" not in result.md_path.name
-        assert result.md_path.name.endswith(".zh-CN.md")
+        assert result.md_path.name.endswith(".md")
 
     def test_default_filename_unchanged(self, tmp_path):
         doc = MarkdownParser().parse("# Hello\n\nWorld\n")
         result = MarkdownExporter().export(doc, tmp_path)
-        assert result.md_path.name == "article.zh-CN.md"
+        assert result.md_path.name == "article.md"
 
     def test_long_title_truncated(self, tmp_path):
         doc = MarkdownParser().parse("# Hello\n\nWorld\n")

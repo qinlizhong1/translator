@@ -28,7 +28,7 @@ def test_disk_write_failure_blocks_output_and_reports(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         MarkdownExporter().export(completed_doc(), tmp_path)
     # 不产出半成品文章文件
-    assert not (tmp_path / "article.zh-CN.md").exists()
+    assert not (tmp_path / "article.md").exists()
 
 
 @pytest.mark.parametrize("code", [500, 502, 503])

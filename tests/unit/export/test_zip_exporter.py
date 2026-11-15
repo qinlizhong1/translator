@@ -16,11 +16,11 @@ class FakeExportResult:
 
 def build_package(out_dir: Path) -> FakeExportResult:
     out_dir.mkdir(parents=True)
-    (out_dir / "article.zh-CN.md").write_text("# 译文\n", encoding="utf-8")
+    (out_dir / "article.md").write_text("# 译文\n", encoding="utf-8")
     (out_dir / "translation-report.json").write_text("{}", encoding="utf-8")
     (out_dir / "translation-glossary.md").write_text("|en|zh|", encoding="utf-8")
     return FakeExportResult(
-        md_path=out_dir / "article.zh-CN.md",
+        md_path=out_dir / "article.md",
         report_path=out_dir / "translation-report.json",
         stats={},
         integrity="ok",
@@ -34,7 +34,7 @@ def test_pack_includes_all_files(tmp_path):
     assert zip_path is not None and zip_path.exists()
     with zipfile.ZipFile(zip_path) as zf:
         names = set(zf.namelist())
-    assert "article.zh-CN.md" in names
+    assert "article.md" in names
     assert "translation-report.json" in names
     assert "translation-glossary.md" in names
 

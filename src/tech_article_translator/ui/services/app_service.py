@@ -328,9 +328,11 @@ class AppService:
             raise ValueError(f"article not found: {article_id}")
         article = await self.articles.get(article_id)
         outcomes = None
+        from tech_article_translator.export.markdown_exporter import translated_title
+
+        title = translated_title(doc) or (article.title if article else None)
         export_result = MarkdownExporter().export(
-            doc, Path(out_dir), outcomes=outcomes,
-            filename=article.title if article else None,
+            doc, Path(out_dir), outcomes=outcomes, filename=title,
         )
         if export_result.md_path is not None and article is not None and article.source_path:
             source_dir = Path(article.source_path).parent

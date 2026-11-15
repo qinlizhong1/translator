@@ -206,8 +206,10 @@ def _post_export(doc, args, export_result) -> None:
 
 
 def _export_and_copy_images(doc, args, outcomes) -> int:
+    from tech_article_translator.export.markdown_exporter import translated_title
+
     exporter = MarkdownExporter()
-    title = getattr(args, "title_hint", None) or _guess_title_from_text(doc.source_text)
+    title = translated_title(doc) or _guess_title_from_text(doc.source_text)
     export_result = exporter.export(
         doc, Path(args.output), outcomes=outcomes, filename=title
     )

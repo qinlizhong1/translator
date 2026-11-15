@@ -70,7 +70,7 @@ class MarkdownExporter:
             logger.error("integrity check failed, article file not written: %s", integrity_issues)
             return ExportResult(None, report_path, report["totals"], integrity)
 
-        md_path = out_dir / (f"{sanitize_filename(filename)}.zh-CN.md" if filename else "article.zh-CN.md")
+        md_path = out_dir / (f"{sanitize_filename(filename)}.md" if filename else "article.md")
         md_path.write_text(output, encoding="utf-8")
         return ExportResult(md_path, report_path, report["totals"], integrity)
 
@@ -154,3 +154,12 @@ def sanitize_filename(name: str) -> str:
     safe = re.sub(r'[\\/:*?"<>|\n\r\t]', "-", name.strip())
     safe = re.sub(r"\s+", " ", safe).strip().strip(". ")
     return safe[:100] or "article"
+
+
+def translated_title(doc: ParsedDocument) -> str | None:
+    """First heading's translated text, falling back to original."""
+    for node in doc.top_level_nodes:
+        if node.node_type == NodeType.HEADING:
+            content = node.translated_content or node.raw
+            return content.lstrip("#").strip() or None
+    return None

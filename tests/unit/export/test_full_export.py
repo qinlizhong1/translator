@@ -85,7 +85,7 @@ class TestExportFull:
             glossary_terms=[("Cache Line", "缓存行", "缓存与内存的传输单位")],
         )
         assert result.md_path is not None
-        assert list(out_dir.glob("*.zh-CN.md")) != []
+        assert list(out_dir.glob("*.md")) != []
         assert (out_dir / "images" / "pic.png").exists()
         glossary = (out_dir / "translation-glossary.md").read_text(encoding="utf-8")
         assert "| Cache Line | 缓存行 |" in glossary

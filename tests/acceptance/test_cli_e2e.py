@@ -19,9 +19,9 @@ def test_cli_translate_mock_end_to_end(sample_article_path, tmp_path, capsys):
     )
     assert code == 0
     report_path = out_dir / "translation-report.json"
-    assert list(out_dir.glob("*.zh-CN.md")) and report_path.exists()
+    assert list(out_dir.glob("*.md")) and report_path.exists()
 
-    output = next(out_dir.glob("*.zh-CN.md")).read_text(encoding="utf-8")
+    output = next(out_dir.glob("*.md")).read_text(encoding="utf-8")
     # 19.1 acceptance: protected structures intact
     assert "System.out.println" in output
     assert "graph TD" in output
@@ -86,7 +86,7 @@ def test_cli_long_article_30k_words(tmp_path):
     code = cli_main(["translate", str(input_path), "-o", str(out_dir), "--mock"])
     assert code == 0
 
-    output = next(out_dir.glob("*.zh-CN.md")).read_text(encoding="utf-8")
+    output = next(out_dir.glob("*.md")).read_text(encoding="utf-8")
     report = json.loads((out_dir / "translation-report.json").read_text(encoding="utf-8"))
     assert report["integrity"] == "ok"
     assert report["totals"]["failed"] == 0
