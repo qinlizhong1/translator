@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 NAV_ITEMS = {
     "home": "首页",
     "new_translation": "新建翻译",
+    "polish": "新建润色",
     "tasks": "翻译任务",
     "articles": "文章管理",
     "terminology": "术语管理",
@@ -27,9 +28,12 @@ def _build_page(key: str, service, bridge) -> QWidget:
     from tech_article_translator.ui.pages.tasks_page import TasksPage
     from tech_article_translator.ui.pages.terminology_page import TerminologyPage
 
+    from tech_article_translator.ui.pages.polish_page import PolishPage
+
     builders = {
         "home": HomePage,
         "new_translation": NewTranslationPage,
+        "polish": PolishPage,
         "tasks": TasksPage,
         "articles": ArticlesPage,
         "terminology": TerminologyPage,

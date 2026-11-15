@@ -26,7 +26,7 @@ def test_main_window_has_seven_nav_items(qapp, tmp_path):
     bridge = AsyncBridge()
     window = MainWindow(AppService(db), bridge)
     try:
-        assert window.sidebar.count() == len(NAV_ITEMS) == 7
+        assert window.sidebar.count() == len(NAV_ITEMS) == 8
         labels = [
             window.sidebar.item(i).text()
             for i in range(window.sidebar.count())

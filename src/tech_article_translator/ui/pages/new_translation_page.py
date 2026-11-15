@@ -63,11 +63,6 @@ class NewTranslationPage(QWidget):
         layout.addLayout(source_form)
 
         options = QFormLayout()
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItems(["英文翻译", "中文润色"])
-        self.mode_combo.currentTextChanged.connect(self._on_mode_changed)
-        options.addRow("工作模式", self.mode_combo)
-
         self.style_combo = QComboBox()
         self.style_combo.addItems(list(STYLE_ITEMS))
         options.addRow("翻译风格", self.style_combo)
@@ -75,11 +70,6 @@ class NewTranslationPage(QWidget):
         self.provider_combo = QComboBox()
         self.provider_combo.addItems(list(PROVIDER_ITEMS))
         options.addRow("模型", self.provider_combo)
-
-        self.polish_level_combo = QComboBox()
-        self.polish_level_combo.addItems(["标准润色", "轻度润色", "深度润色"])
-        self.polish_level_combo.setEnabled(False)
-        options.addRow("润色强度", self.polish_level_combo)
 
         self.image_combo = QComboBox()
         self.image_combo.addItems(list(IMAGE_MODES))
@@ -143,15 +133,6 @@ class NewTranslationPage(QWidget):
             self.output_dir_edit.setText(value or default)
 
         self.bridge.submit(factory, done, lambda _e: None)
-
-    POLISH_LEVEL_MAP = {"轻度润色": "light", "标准润色": "standard", "深度润色": "deep"}
-
-    def _on_mode_changed(self, text: str) -> None:
-        is_polish = "润色" in text
-        self.polish_level_combo.setEnabled(is_polish)
-        self.start_button.setText("开始润色" if is_polish else "开始翻译")
-        self.style_combo.setEnabled(not is_polish)
-        self.image_combo.setEnabled(not is_polish)
 
     def _browse_output_dir(self) -> None:
         current = self.output_dir_edit.text().strip() or ""
@@ -243,10 +224,6 @@ class NewTranslationPage(QWidget):
             self.notify.emit("请先填写 URL、选择文件或粘贴文本")
             return
         output_dir = self.output_dir_edit.text().strip()
-        is_polish = "润色" in self.mode_combo.currentText()
-        if is_polish:
-            self._start_polish(args, output_dir)
-            return
         import asyncio
 
         provider = self._build_provider(args["provider_name"])
@@ -303,16 +280,7 @@ class NewTranslationPage(QWidget):
         self.bridge.submit(factory, on_done, self._on_error)
         self.navigate.emit("tasks")
 
-    def _start_polish(self, args: dict, output_dir: str) -> None:
-        import asyncio
-
-        provider = self._build_provider(args["provider_name"])
-        level = self.POLISH_LEVEL_MAP.get(
-            self.polish_level_combo.currentText(), "standard"
-        )
-        url = args.get("url") or None
-
-        def factory():
+    def factory():
             async def run():
                 if url:
                     article = await self.service.fetch_url(url)
@@ -337,34 +305,6 @@ class NewTranslationPage(QWidget):
 
             return run()
 
-        def on_done(article_id):
-            self.notify.emit("润色完成")
-            if output_dir and article_id:
-                export = getattr(self.service, "export_article", None)
-                if export:
-
-                    def export_factory():
-                        from tech_article_translator.export import MarkdownExporter as ME
-                        from tech_article_translator.storage.repositories.node_repo import DocumentNodeRepository
-
-                        async def _do():
-                            repo = DocumentNodeRepository(self.service.db)
-                            doc = await repo.load_document(article_id)
-                            exporter = ME()
-                            from tech_article_translator.export.markdown_exporter import translated_title
-                            title = translated_title(doc) or article_id
-                            return exporter.export(doc, __import__("pathlib").Path(output_dir), filename=title, relaxed=True)
-
-                        return _do()
-
-                    def done(result):
-                        if getattr(result, "md_path", None) is not None:
-                            self.notify.emit(f"润色结果已导出:{result.md_path}")
-
-                    self.bridge.submit(export_factory, done, lambda _e: None)
-
-        self.bridge.submit(factory, on_done, self._on_error)
-        self.navigate.emit("tasks")
 
     @staticmethod
     def _build_provider(provider_name: str):

@@ -1,0 +1,226 @@
+"""New polishing page: separate from translation, default deep polish."""
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+PROVIDER_ITEMS = {
+    "Mock(测试)": "mock",
+    "OpenAI": "openai",
+    "DeepSeek": "deepseek",
+    "智谱 GLM": "glm",
+}
+
+POLISH_LEVEL_MAP = {"轻度润色": "light", "标准润色": "standard", "深度润色": "deep"}
+
+
+class PolishPage(QWidget):
+    navigate = Signal(str)
+    notify = Signal(str)
+
+    def __init__(self, service, bridge, parent=None):
+        super().__init__(parent)
+        self.service = service
+        self.bridge = bridge
+        self.selected_path: str | None = None
+
+        layout = QVBoxLayout(self)
+
+        source_form = QFormLayout()
+        file_row = QHBoxLayout()
+        self.file_button = QPushButton("选择文件…")
+        self.file_label = QLabel("未选择文件(.md / .html,可拖放到本页)")
+        file_row.addWidget(self.file_button)
+        file_row.addWidget(self.file_label, 1)
+        source_form.addRow("文件", file_row)
+
+        self.url_input = QLineEdit()
+        self.url_input.setPlaceholderText("https://(可选,填写后优先于文件)")
+        source_form.addRow("URL", self.url_input)
+
+        self.paste_box = QPlainTextEdit()
+        self.paste_box.setPlaceholderText("或直接粘贴中文机翻文章")
+        self.paste_box.setMaximumHeight(160)
+        source_form.addRow("粘贴", self.paste_box)
+        layout.addLayout(source_form)
+
+        options = QFormLayout()
+        self.polish_level_combo = QComboBox()
+        self.polish_level_combo.addItems(list(POLISH_LEVEL_MAP))
+        self.polish_level_combo.setCurrentText("深度润色")
+        options.addRow("润色强度", self.polish_level_combo)
+
+        self.provider_combo = QComboBox()
+        self.provider_combo.addItems(list(PROVIDER_ITEMS))
+        options.addRow("模型", self.provider_combo)
+
+        self.target_tokens = QSpinBox()
+        self.target_tokens.setRange(500, 60000)
+        self.target_tokens.setValue(3800)
+        options.addRow("每段目标 Token", self.target_tokens)
+
+        output_row = QHBoxLayout()
+        self.output_dir_edit = QLineEdit()
+        self.output_dir_edit.setPlaceholderText("润色结果导出目录")
+        self.browse_button = QPushButton("浏览…")
+        output_row.addWidget(self.output_dir_edit, 1)
+        output_row.addWidget(self.browse_button)
+        options.addRow("输出目录", output_row)
+        layout.addLayout(options)
+
+        actions = QHBoxLayout()
+        self.start_button = QPushButton("开始润色")
+        actions.addStretch(1)
+        actions.addWidget(self.start_button)
+        layout.addLayout(actions)
+        layout.addStretch(1)
+
+        self.setAcceptDrops(True)
+        self.file_button.clicked.connect(self._pick_file)
+        self.browse_button.clicked.connect(self._browse_output_dir)
+        self.start_button.clicked.connect(self._start)
+        self._load_settings()
+
+    def _load_settings(self) -> None:
+        if self.bridge is None:
+            self.output_dir_edit.setText("data/exports/polished")
+            return
+
+        def factory():
+            async def _load():
+                provider = await self.service.get_setting("default_provider", None)
+                export_dir = await self.service.get_setting("polish_export_dir", "data/exports/polished")
+                tokens = await self.service.get_setting("polish_target_tokens", 3800)
+                return provider, export_dir, tokens
+            return _load()
+
+        def done(payload):
+            provider, export_dir, tokens = payload
+            if provider:
+                for label, value in PROVIDER_ITEMS.items():
+                    if value == provider:
+                        self.provider_combo.setCurrentText(label)
+                        break
+            self.output_dir_edit.setText(export_dir or "data/exports/polished")
+            self.target_tokens.setValue(int(tokens or 3800))
+
+        self.bridge.submit(factory, done, lambda _e: None)
+
+    def _browse_output_dir(self) -> None:
+        directory = QFileDialog.getExistingDirectory(self, "选择润色输出目录", self.output_dir_edit.text())
+        if directory:
+            self.output_dir_edit.setText(directory)
+
+    def dragEnterEvent(self, event):  # noqa: N802
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):  # noqa: N802
+        paths = [
+            url.toLocalFile() for url in event.mimeData().urls()
+            if url.isLocalFile() and url.toLocalFile().endswith((".md", ".markdown", ".html", ".htm"))
+        ]
+        if paths:
+            self.selected_path = paths[0]
+            self.file_label.setText(self.selected_path)
+
+    def _pick_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择文章文件", "", "文章 (*.md *.markdown *.html *.htm);;所有文件 (*)"
+        )
+        if path:
+            self.selected_path = path
+            self.file_label.setText(path)
+
+    def _collect_text(self) -> tuple[str, str]:
+        """Returns (text, title_hint)."""
+        url = self.url_input.text().strip()
+        if url:
+            return "", ""  # URL handled in _start
+        if self.selected_path:
+            from pathlib import Path
+            raw = Path(self.selected_path).read_text(encoding="utf-8")
+            if self.selected_path.lower().endswith((".html", ".htm")):
+                from tech_article_translator.parsers.html_parser import html_to_markdown
+                raw = html_to_markdown(raw)
+            title = next((l.lstrip("# ").strip() for l in raw.splitlines() if l.strip()), "")
+            return raw, title
+        text = self.paste_box.toPlainText()
+        title = next((l.lstrip("# ").strip() for l in text.splitlines() if l.strip()), "")
+        return text, title
+
+    def _start(self):
+        import asyncio
+        from tech_article_translator.models import compute_content_hash
+
+        url = self.url_input.text().strip()
+        text, title = self._collect_text()
+        if not url and not text.strip():
+            self.notify.emit("请先选择文件或粘贴文章")
+            return
+
+        provider_name = PROVIDER_ITEMS[self.provider_combo.currentText()]
+        level = POLISH_LEVEL_MAP.get(self.polish_level_combo.currentText(), "deep")
+        output_dir = self.output_dir_edit.text().strip()
+        tokens = self.target_tokens.value()
+
+        from tech_article_translator.ui.pages.new_translation_page import NewTranslationPage
+        provider = NewTranslationPage._build_provider(provider_name)
+
+        def factory():
+            async def run():
+                await self.service.set_setting("polish_export_dir", output_dir)
+                await self.service.set_setting("polish_target_tokens", tokens)
+                if url:
+                    article = await self.service.fetch_url(url)
+                    text = article.markdown + "\n"
+                    title = article.title
+                await self.service.start_polishing(
+                    text=text, title_hint=title,
+                    source_path=self.selected_path,
+                    provider=provider, provider_name=provider_name,
+                    model_name=getattr(provider.config, "model", provider_name),
+                    level=level,
+                )
+                article_id = f"p-{compute_content_hash(text)[:12]}"
+                return article_id
+            return run()
+
+        def on_done(article_id):
+            self.notify.emit("润色完成")
+            if output_dir and article_id:
+                from tech_article_translator.export import MarkdownExporter
+                from tech_article_translator.export.markdown_exporter import translated_title
+                from tech_article_translator.storage.repositories.node_repo import DocumentNodeRepository
+                from pathlib import Path
+
+                async def _export():
+                    repo = DocumentNodeRepository(self.service.db)
+                    doc = await repo.load_document(article_id)
+                    title = translated_title(doc) or article_id
+                    return MarkdownExporter().export(
+                        doc, Path(output_dir), filename=title, relaxed=True
+                    )
+
+                def done(result):
+                    if getattr(result, "md_path", None):
+                        self.notify.emit(f"润色结果已导出:{result.md_path}")
+
+                self.bridge.submit(_export, done, lambda _e: None)
+
+        self.bridge.submit(factory, on_done, self._on_error)
+        self.navigate.emit("tasks")
+
+    def _on_error(self, error):
+        self.notify.emit(f"润色启动失败:{error}")
