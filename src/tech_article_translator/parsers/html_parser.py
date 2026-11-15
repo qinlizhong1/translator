@@ -8,7 +8,7 @@ def html_to_markdown(html: str) -> str:
     structure-aware conversion is primary; trafilatura is the fallback."""
     markdown = _via_soup(html)
     non_empty = [line for line in markdown.splitlines() if line.strip()]
-    if len(markdown) < 20 or len(non_empty) < 2:
+    if not non_empty:
         markdown = _via_trafilatura(html) or markdown
     if not markdown.strip():
         raise ParseError("HTML 中未找到可导入的正文内容")
@@ -57,7 +57,7 @@ def _via_soup(html: str) -> str:
             lines.append(f"- {_inline(node)}")
             return
         if name == "img":
-            src = node.get("src", "")
+            src = _img_url(node)
             alt = node.get("alt", "")
             if src:
                 lines.append(f"![{alt}]({src})")
@@ -82,7 +82,7 @@ def _inline(node) -> str:
             text = child.get_text(" ", strip=True)
             parts.append(f"[{text}]({href})" if href else text)
         elif child.name == "img":
-            src = child.get("src", "")
+            src = _img_url(child)
             if src:
                 parts.append(f"![{child.get('alt', '')}]({src})")
         elif child.name == "code":
@@ -90,3 +90,40 @@ def _inline(node) -> str:
         else:
             parts.append(child.get_text(" ", strip=True))
     return " ".join(part for part in parts if part)
+
+
+def _img_url(tag) -> str:
+    """Prefer original CDN URL from srcset/data-src when src is a local
+    _files/ path from a saved webpage."""
+    src = tag.get("src", "")
+    if not src or "_files/" not in src:
+        return src
+
+    for attr in ("srcset", "data-srcset"):
+        srcset = tag.get(attr, "")
+        if not srcset:
+            continue
+        best_url = ""
+        best_width = 0
+        for part in srcset.split(","):
+            pieces = part.strip().split()
+            if not pieces:
+                continue
+            url = pieces[0]
+            width = 0
+            if len(pieces) > 1 and pieces[1].endswith("w"):
+                try:
+                    width = int(pieces[1].rstrip("w"))
+                except ValueError:
+                    pass
+            if width >= best_width and url.startswith("http"):
+                best_url = url
+                best_width = width
+        if best_url:
+            return best_url
+
+    data_src = tag.get("data-src", "")
+    if data_src and data_src.startswith("http"):
+        return data_src
+
+    return src
