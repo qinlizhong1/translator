@@ -1,0 +1,187 @@
+"""SemanticGuard L1: deterministic technical accuracy protection.
+
+Zero-cost checks that catch the most common "fluent but wrong" polishing
+errors: changed numbers, removed negations, dropped conditions, shifted
+quantifiers. L1 failure → the polished segment is rejected, original kept.
+"""
+
+import re
+from dataclasses import dataclass, field
+from collections import Counter
+
+from tech_article_translator.models import TerminologyEntry
+
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+_UNIT_RE = re.compile(
+    r"\b(ms|s|ns|μs|us|GB|MB|KB|TB|GHz|MHz|Hz|KB/s|MB/s|GB/s|%|W|V|A|nm|μm)\b",
+    re.IGNORECASE,
+)
+_NEGATION_WORDS = {"不", "无", "没有", "非", "未", "别", "勿", "防止", "避免", "不能", "不会"}
+_CONDITION_WORDS = {"仅当", "除非", "必须", "只有", "才", "如果", "若", "一旦", "当且仅当"}
+_CAUSAL_WORDS = {"因为", "由于", "导致", "所以", "因此", "从而", "致使", "以至于"}
+_QUANTIFIER_MAP = {
+    "universal": {"所有", "全部", "每个", "任何", "一切", "总是"},
+    "partial": {"部分", "有些", "某些", "通常", "可能", "有时", "往往"},
+    "never": {"从不", "绝不", "永不"},
+}
+
+
+@dataclass
+class GuardViolation:
+    check: str
+    detail: str
+    original: str
+    polished: str
+
+
+@dataclass
+class GuardResult:
+    passed: bool = True
+    violations: list[GuardViolation] = field(default_factory=list)
+
+
+class SemanticGuardL1:
+    def check(
+        self,
+        original_text: str,
+        polished_text: str,
+        terminology: list[TerminologyEntry],
+    ) -> GuardResult:
+        violations: list[GuardViolation] = []
+        violations.extend(self._check_numbers(original_text, polished_text))
+        violations.extend(self._check_units(original_text, polished_text))
+        violations.extend(self._check_negation(original_text, polished_text))
+        violations.extend(self._check_conditions(original_text, polished_text))
+        violations.extend(self._check_causality(original_text, polished_text))
+        violations.extend(self._check_quantifiers(original_text, polished_text))
+        violations.extend(self._check_terms(original_text, polished_text, terminology))
+        return GuardResult(passed=not violations, violations=violations)
+
+    @staticmethod
+    def _check_numbers(original: str, polished: str) -> list[GuardViolation]:
+        orig_nums = Counter(_NUMBER_RE.findall(original))
+        pol_nums = Counter(_NUMBER_RE.findall(polished))
+        if orig_nums != pol_nums:
+            missing = orig_nums - pol_nums
+            added = pol_nums - orig_nums
+            detail = f"数字集合不一致:原文 {dict(orig_nums)},润色后 {dict(pol_nums)}"
+            if missing:
+                detail += f",丢失 {dict(missing)}"
+            if added:
+                detail += f",新增 {dict(added)}"
+            return [GuardViolation("numbers", detail, original, polished)]
+        return []
+
+    @staticmethod
+    def _check_units(original: str, polished: str) -> list[GuardViolation]:
+        orig_units = Counter(m.group(1).lower() for m in _UNIT_RE.finditer(original))
+        pol_units = Counter(m.group(1).lower() for m in _UNIT_RE.finditer(polished))
+        if orig_units != pol_units:
+            return [
+                GuardViolation(
+                    "units",
+                    f"单位不一致:原文 {dict(orig_units)},润色后 {dict(pol_units)}",
+                    original,
+                    polished,
+                )
+            ]
+        return []
+
+    @staticmethod
+    def _count_words(text: str, words: set[str]) -> Counter:
+        counter = Counter()
+        for word in words:
+            count = text.count(word)
+            if count > 0:
+                counter[word] = count
+        return counter
+
+    def _check_negation(self, original: str, polished: str) -> list[GuardViolation]:
+        orig_count = sum(self._count_words(original, _NEGATION_WORDS).values())
+        pol_count = sum(self._count_words(polished, _NEGATION_WORDS).values())
+        if pol_count != orig_count:
+            direction = "减少" if pol_count < orig_count else "增加"
+            return [
+                GuardViolation(
+                    "negation",
+                    f"否定词{direction}:原文 {orig_count} 个,润色后 {pol_count} 个",
+                    original,
+                    polished,
+                )
+            ]
+        return []
+
+    def _check_conditions(self, original: str, polished: str) -> list[GuardViolation]:
+        orig_count = sum(self._count_words(original, _CONDITION_WORDS).values())
+        pol_count = sum(self._count_words(polished, _CONDITION_WORDS).values())
+        if pol_count < orig_count:
+            return [
+                GuardViolation(
+                    "conditions",
+                    f"条件词减少:原文 {orig_count} 个,润色后 {pol_count} 个",
+                    original,
+                    polished,
+                )
+            ]
+        return []
+
+    def _check_causality(self, original: str, polished: str) -> list[GuardViolation]:
+        orig_count = sum(self._count_words(original, _CAUSAL_WORDS).values())
+        pol_count = sum(self._count_words(polished, _CAUSAL_WORDS).values())
+        if pol_count < orig_count:
+            return [
+                GuardViolation(
+                    "causality",
+                    f"因果连接词减少:原文 {orig_count} 个,润色后 {pol_count} 个",
+                    original,
+                    polished,
+                )
+            ]
+        return []
+
+    def _check_quantifiers(self, original: str, polished: str) -> list[GuardViolation]:
+        violations = []
+        for category, words in _QUANTIFIER_MAP.items():
+            orig_count = sum(self._count_words(original, words).values())
+            pol_count = sum(self._count_words(polished, words).values())
+            if orig_count > 0 and pol_count == 0:
+                violations.append(
+                    GuardViolation(
+                        "quantifiers",
+                        f"量词({category})消失:原文 {orig_count} 个,润色后 0 个",
+                        original,
+                        polished,
+                    )
+                )
+            elif orig_count == 0 and pol_count > 0:
+                violations.append(
+                    GuardViolation(
+                        "quantifiers",
+                        f"量词({category})新增:原文 0 个,润色后 {pol_count} 个",
+                        original,
+                        polished,
+                    )
+                )
+        return violations
+
+    @staticmethod
+    def _check_terms(
+        original: str, polished: str, terminology: list[TerminologyEntry]
+    ) -> list[GuardViolation]:
+        violations = []
+        for entry in terminology:
+            if not entry.enabled:
+                continue
+            chars_present = all(
+                c in polished for c in entry.target_term if not c.isspace()
+            )
+            if entry.target_term in original and entry.target_term not in polished and not chars_present:
+                violations.append(
+                    GuardViolation(
+                        "terminology",
+                        f"术语「{entry.source_term}」的译名「{entry.target_term}」在润色后消失",
+                        original,
+                        polished,
+                    )
+                )
+        return violations
