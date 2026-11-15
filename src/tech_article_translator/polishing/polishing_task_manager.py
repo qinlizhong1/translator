@@ -48,6 +48,7 @@ class PolishingTaskManager:
         chunk_config: ChunkConfig | None = None,
         polishing_config: EngineConfig | None = None,
         level: str = "standard",
+        context_window: int = 1,
     ) -> None:
         self.provider = provider
         self.db = db
@@ -57,6 +58,7 @@ class PolishingTaskManager:
         self.chunk_config = chunk_config or ChunkConfig()
         self.polishing_config = polishing_config or EngineConfig()
         self.level = level
+        self.context_window = context_window
         self.articles = ArticleRepository(db)
         self.nodes = DocumentNodeRepository(db)
         self.tasks = TaskRepository(db)
@@ -103,6 +105,7 @@ class PolishingTaskManager:
             chunk_config=self.chunk_config,
             polishing_config=self.polishing_config,
             level=self.level,
+            context_window=self.context_window,
         )
 
         async def on_node_done(node, outcome):
