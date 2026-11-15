@@ -93,13 +93,13 @@ class AppService:
         return result
 
     async def list_articles_with_dirs(self) -> list[tuple]:
-        """(article, output_dir|None) — stored export dir, falling back to
-        the current export_dir setting."""
+        """(article, output_dir, display_title) for the articles page."""
         default_dir = await self.settings.get("export_dir", None)
         result = []
         for article in await self.list_articles():
             stored = await self.settings.get(f"export:{article.id}", None)
-            result.append((article, stored or default_dir))
+            title = await self._display_title(article.id)
+            result.append((article, stored or default_dir, title))
         return result
 
     async def delete_article(self, article_id: str) -> None:
@@ -352,6 +352,39 @@ class AppService:
         from tech_article_translator.parsers.webpage_extractor import WebpageExtractor
 
         return await WebpageExtractor().fetch_article(url)
+
+    async def _display_title(self, article_id: str) -> str:
+        """Best title for UI lists: translated h1 > any translated heading > stored title."""
+        from tech_article_translator.export.markdown_exporter import translated_title
+
+        doc = await self.nodes.load_document(article_id)
+        if doc is not None:
+            title = translated_title(doc)
+            if title and not title.startswith("!"):
+                return title[:60]
+        article = await self.articles.get(article_id)
+        if article and article.title and not article.title.startswith("!"):
+            return article.title[:60]
+        return article_id
+
+    async def list_tasks_with_titles(self, limit: int = 20) -> list:
+        """(task, display_title) pairs for the tasks page."""
+        tasks = await self.tasks.list_recent(limit=limit)
+        result = []
+        for task in tasks:
+            title = await self._display_title(task.article_id)
+            result.append((task, title))
+        return result
+
+    async def delete_task(self, task_id: str) -> None:
+        """Delete a task and its chunks; article and translations preserved."""
+        task = await self.tasks.get(task_id)
+        if task is None:
+            return
+        await self.db.execute_many([
+            ("DELETE FROM translation_chunks WHERE article_id = ?", (task.article_id,)),
+            ("DELETE FROM translation_tasks WHERE id = ?", (task_id,)),
+        ])
 
     async def provider_hint(self, article_id: str) -> str:
         task = await self.tasks.latest_for_article(article_id)

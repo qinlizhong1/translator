@@ -49,6 +49,10 @@ class MainWindow(QMainWindow):
 
         self.sidebar = QListWidget()
         self.sidebar.setFixedWidth(180)
+        self.sidebar.setSpacing(6)
+        self.sidebar.setStyleSheet(
+            'QListWidget::item { padding: 8px 12px; }'
+        )
         for title in NAV_ITEMS.values():
             self.sidebar.addItem(title)
         self.sidebar.currentRowChanged.connect(self._on_nav_changed)

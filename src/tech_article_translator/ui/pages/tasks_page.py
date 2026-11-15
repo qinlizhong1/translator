@@ -37,7 +37,7 @@ class TasksPage(QWidget):
         layout.addLayout(header)
 
         self.task_table = QTableWidget(0, 4)
-        self.task_table.setHorizontalHeaderLabels(["任务", "文章", "状态", "进度"])
+        self.task_table.setHorizontalHeaderLabels(["任务", "文章标题", "状态", "进度"])
         self.task_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.task_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.task_table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -57,9 +57,11 @@ class TasksPage(QWidget):
         self.pause_button = QPushButton("暂停")
         self.resume_button = QPushButton("恢复")
         self.cancel_button = QPushButton("取消")
+        self.delete_button = QPushButton("删除任务")
         actions.addWidget(self.pause_button)
         actions.addWidget(self.resume_button)
         actions.addStretch(1)
+        actions.addWidget(self.delete_button)
         actions.addWidget(self.cancel_button)
         layout.addLayout(actions)
 
@@ -67,6 +69,7 @@ class TasksPage(QWidget):
         self.pause_button.clicked.connect(self._pause)
         self.resume_button.clicked.connect(self._resume)
         self.cancel_button.clicked.connect(self._cancel)
+        self.delete_button.clicked.connect(self._delete_task)
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -82,11 +85,13 @@ class TasksPage(QWidget):
         super().hideEvent(event)
 
     def refresh_async(self) -> None:
+        loader = getattr(self.service, "list_tasks_with_titles", None) or self.service.list_tasks
         if self.bridge is not None:
-            self.bridge.submit(self.service.list_tasks, self._render, self._on_error)
+            self.bridge.submit(loader, self._render, self._on_error)
 
     def refresh(self) -> None:
-        self._render(asyncio.run(self.service.list_tasks()))
+        loader = getattr(self.service, "list_tasks_with_titles", None) or self.service.list_tasks
+        self._render(asyncio.run(loader()))
 
     def _on_error(self, error) -> None:
         self.notify.emit(f"任务加载失败:{error}")
@@ -94,11 +99,12 @@ class TasksPage(QWidget):
     def _render(self, tasks) -> None:
         selected_id = self.selected_task.id if self.selected_task is not None else None
         self.task_table.setRowCount(0)
-        for task in tasks:
+        for item in tasks:
+            task, title = (item if isinstance(item, tuple) else (item, item.article_id))
             row = self.task_table.rowCount()
             self.task_table.insertRow(row)
             self.task_table.setItem(row, 0, QTableWidgetItem(task.id))
-            self.task_table.setItem(row, 1, QTableWidgetItem(task.article_id))
+            self.task_table.setItem(row, 1, QTableWidgetItem(title))
             self.task_table.setItem(
                 row, 2,
                 QTableWidgetItem(STATUS_LABELS.get(task.status.value, task.status.value)),
@@ -195,6 +201,37 @@ class TasksPage(QWidget):
 
         self.bridge.submit(build_then_resume, lambda _r: self.refresh_async(), self._on_error)
         self.notify.emit("恢复任务:已完成分段将跳过")
+
+    def _delete_task(self) -> None:
+        if self.selected_task is None:
+            self.notify.emit("请先在列表中选择要删除的任务")
+            return
+        task_id = self.selected_task.id
+
+        from PySide6.QtWidgets import QMessageBox
+
+        answer = QMessageBox.question(
+            self, "删除任务",
+            f"确认删除任务 {task_id}?\n文章译文和已有导出不受影响。",
+        )
+        if answer != QMessageBox.Yes:
+            return
+
+        deleter = getattr(self.service, "delete_task", None)
+        if deleter is None:
+            self.notify.emit("当前服务不支持删除任务")
+            return
+
+        if self.bridge is not None:
+            self.bridge.submit(
+                lambda: deleter(task_id), lambda _: self.refresh_async(), self._on_error
+            )
+        else:
+            import asyncio
+
+            asyncio.run(deleter(task_id))
+            self.refresh()
+        self.notify.emit(f"已删除任务 {task_id}")
 
     def _cancel(self) -> None:
         task = self.selected_task

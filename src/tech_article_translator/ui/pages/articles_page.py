@@ -83,12 +83,21 @@ class ArticlesPage(QWidget):
     def _render(self, payload) -> None:
         articles = [item[0] for item in payload]
         self._loaded = list(articles)
-        self._dirs = {item[0].id: item[1] for item in payload if item[1]}
+        self._dirs = {
+            item[0].id: item[1] for item in payload if len(item) > 1 and item[1]
+        }
+        self._titles = {
+            item[0].id: (item[2] if len(item) > 2 else item[0].title)
+            for item in payload
+        }
         self.table.setRowCount(0)
-        for article, output_dir in payload:
+        for item in payload:
+            article = item[0]
+            output_dir = item[1] if len(item) > 1 else None
+            display_title = item[2] if len(item) > 2 else article.title
             row = self.table.rowCount()
             self.table.insertRow(row)
-            self.table.setItem(row, 0, QTableWidgetItem(article.title))
+            self.table.setItem(row, 0, QTableWidgetItem(display_title))
             source = article.source_url or article.source_path or "粘贴"
             self.table.setItem(row, 1, QTableWidgetItem(source))
             self.table.setItem(
