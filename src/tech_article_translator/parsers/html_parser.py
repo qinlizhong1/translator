@@ -1,15 +1,27 @@
-"""Local HTML import: Trafilatura first, BeautifulSoup fallback (spec 四.1)."""
+"""Local HTML import: Trafilatura first (extracts only article body,
+skips nav/footer/author cards), BeautifulSoup as fallback for pages
+trafilatura can't parse."""
 
 from tech_article_translator.core.exceptions import ParseError
 
 
 def html_to_markdown(html: str) -> str:
-    """Soup-first: trafilatura 2.x markdown output is flat text, so the
-    structure-aware conversion is primary; trafilatura is the fallback."""
-    markdown = _via_soup(html)
-    non_empty = [line for line in markdown.splitlines() if line.strip()]
-    if not non_empty:
-        markdown = _via_trafilatura(html) or markdown
+    """Trafilatura-first: it strips Medium's nav, footer, recommendation
+    cards, and author info — keeping only the actual article content.
+    Soup fallback preserves structure for pages trafilatura misses."""
+    if "_files/" in html:
+        # 保存的完整网页:用 soup(CDN URL 恢复)
+        markdown = _via_soup(html)
+    else:
+        # 优先 trafilatura(剔除导航/页脚/推荐);无结构时回退 soup
+        markdown = _via_trafilatura(html)
+        non_empty = [line for line in markdown.splitlines() if line.strip()]
+        has_structure = any(
+            l.lstrip().startswith(("#", "`", "|", "!", "- ", "* "))
+            for l in non_empty
+        )
+        if len(non_empty) < 2 or not has_structure:
+            markdown = _via_soup(html) or markdown
     if not markdown.strip():
         raise ParseError("HTML 中未找到可导入的正文内容")
     return markdown
