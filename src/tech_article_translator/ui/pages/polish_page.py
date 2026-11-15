@@ -101,7 +101,7 @@ class PolishPage(QWidget):
             async def _load():
                 provider = await self.service.get_setting("default_provider", None)
                 export_dir = await self.service.get_setting("polish_export_dir", "data/exports/polished")
-                tokens = await self.service.get_setting("polish_target_tokens", 3800)
+                tokens = await self.service.get_setting("polish_chunk_size", 3800)
                 return provider, export_dir, tokens
             return _load()
 
@@ -181,7 +181,7 @@ class PolishPage(QWidget):
         def factory():
             async def run():
                 await self.service.set_setting("polish_export_dir", output_dir)
-                await self.service.set_setting("polish_target_tokens", tokens)
+                await self.service.set_setting("polish_chunk_size", tokens)
                 if url:
                     article = await self.service.fetch_url(url)
                     text = article.markdown + "\n"
