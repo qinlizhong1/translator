@@ -117,6 +117,8 @@ class TaskRepository:
             started_at=row["started_at"],
             completed_at=row["completed_at"],
             error_message=row["error_message"],
+            task_type=row.get("task_type", "translation") or "translation",
+            polishing_level=row.get("polishing_level"),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

@@ -192,6 +192,7 @@ class PolishingTaskManager:
                 "SELECT"
                 " SUM(CASE WHEN translation_status='completed' THEN 1 ELSE 0 END) AS c,"
                 " SUM(CASE WHEN translation_status='failed' THEN 1 ELSE 0 END) AS f,"
+                " SUM(CASE WHEN translation_status='skipped' THEN 1 ELSE 0 END) AS s,"
                 " COUNT(*) AS t"
                 " FROM document_nodes WHERE article_id=?",
                 (article_id,),
@@ -199,7 +200,8 @@ class PolishingTaskManager:
             task.completed_chunks = row["c"] or 0
             task.failed_chunks = row["f"] or 0
             task.total_chunks = row["t"] or 0
-            task.progress = task.completed_chunks / task.total_chunks if task.total_chunks else 0
+            done = task.completed_chunks + (row["s"] or 0)
+            task.progress = done / task.total_chunks if task.total_chunks else 0
             await self.tasks.update(task)
 
     async def _save_task(self, task: TranslationTaskRecord, status: TranslationTaskStatus) -> None:

@@ -17,6 +17,18 @@ from PySide6.QtWidgets import (
 
 from tech_article_translator.ui.pages.home_page import STATUS_LABELS
 
+POLISH_STATUS_LABELS = {
+    "created": "已创建",
+    "analyzing": "分析中",
+    "ready": "就绪",
+    "translating": "润色中",
+    "paused": "已暂停",
+    "checking": "检查中",
+    "completed": "润色完成",
+    "failed": "失败",
+    "cancelled": "已暂停",
+}
+
 
 class TasksPage(QWidget):
     navigate = Signal(str)
@@ -105,10 +117,13 @@ class TasksPage(QWidget):
             row = self.task_table.rowCount()
             self.task_table.insertRow(row)
             self.task_table.setItem(row, 0, QTableWidgetItem(task.id))
-            self.task_table.setItem(row, 1, QTableWidgetItem(title))
+            is_polish = getattr(task, "task_type", "translation") == "polishing"
+            prefix = "[润色] " if is_polish else ""
+            self.task_table.setItem(row, 1, QTableWidgetItem(prefix + title))
+            labels = POLISH_STATUS_LABELS if is_polish else STATUS_LABELS
             self.task_table.setItem(
                 row, 2,
-                QTableWidgetItem(STATUS_LABELS.get(task.status.value, task.status.value)),
+                QTableWidgetItem(labels.get(task.status.value, task.status.value)),
             )
             self.task_table.setItem(row, 3, QTableWidgetItem(f"{task.progress:.0%}"))
 
