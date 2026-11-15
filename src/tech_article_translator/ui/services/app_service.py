@@ -329,7 +329,8 @@ class AppService:
         article = await self.articles.get(article_id)
         outcomes = None
         export_result = MarkdownExporter().export(
-            doc, Path(out_dir), outcomes=outcomes
+            doc, Path(out_dir), outcomes=outcomes,
+            filename=article.title if article else None,
         )
         if export_result.md_path is not None and article is not None and article.source_path:
             source_dir = Path(article.source_path).parent

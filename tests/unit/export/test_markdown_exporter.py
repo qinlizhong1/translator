@@ -81,3 +81,31 @@ class TestExport:
         assert result.md_path is None
         report = json.loads(result.report_path.read_text(encoding="utf-8"))
         assert report["integrity"] == "failed"
+
+
+class TestTitleFilename:
+    def test_custom_filename_used(self, tmp_path):
+        doc = MarkdownParser().parse("# Hello\n\nWorld\n")
+        result = MarkdownExporter().export(doc, tmp_path, filename="Kafka 投递语义")
+        assert result.md_path.name == "Kafka 投递语义.zh-CN.md"
+
+    def test_filename_sanitized(self, tmp_path):
+        doc = MarkdownParser().parse("# Hello\n\nWorld\n")
+        result = MarkdownExporter().export(
+            doc, tmp_path, filename="How CPU/Cache:Works?"
+        )
+        assert "/" not in result.md_path.name
+        assert ":" not in result.md_path.name
+        assert result.md_path.name.endswith(".zh-CN.md")
+
+    def test_default_filename_unchanged(self, tmp_path):
+        doc = MarkdownParser().parse("# Hello\n\nWorld\n")
+        result = MarkdownExporter().export(doc, tmp_path)
+        assert result.md_path.name == "article.zh-CN.md"
+
+    def test_long_title_truncated(self, tmp_path):
+        doc = MarkdownParser().parse("# Hello\n\nWorld\n")
+        result = MarkdownExporter().export(
+            doc, tmp_path, filename="A" * 200
+        )
+        assert len(result.md_path.name) <= 110

@@ -29,7 +29,7 @@ class TestPersistedTranslate:
         )
         assert code == 0
         assert db_path.exists()
-        assert (out_dir / "article.zh-CN.md").exists()
+        assert list(out_dir.glob("*.zh-CN.md")) != []
 
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
@@ -47,7 +47,7 @@ class TestPersistedTranslate:
             tmp_path, extra=["--no-db"], input_path=sample_article_path, db_path=db_path
         )
         assert code == 0
-        assert (out_dir / "article.zh-CN.md").exists()
+        assert list(out_dir.glob("*.zh-CN.md")) != []
         assert not db_path.exists()
 
     def test_missing_local_image_reported_not_fatal(self, tmp_path):
@@ -57,7 +57,7 @@ class TestPersistedTranslate:
         code, out_dir = run_translate(tmp_path, input_path=article, db_path=db_path)
         assert code == 0
         # reference kept, no image file (source missing) — not silent though:
-        assert "![【MOCK】pic](images/pic.png)" in (out_dir / "article.zh-CN.md").read_text(encoding="utf-8")
+        assert "![【MOCK】pic](images/pic.png)" in next(out_dir.glob("*.zh-CN.md")).read_text(encoding="utf-8")
 
     def test_local_image_copied_to_output(self, tmp_path):
         source_dir = tmp_path / "article-home"
@@ -101,7 +101,7 @@ class TestResume:
             db_path=db_path,
         )
         assert code2 == 0
-        assert (out_dir2 / "article.zh-CN.md").exists()
+        assert list(out_dir2.glob("*.zh-CN.md")) != []
 
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row

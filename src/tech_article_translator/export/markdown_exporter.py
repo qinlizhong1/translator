@@ -39,6 +39,7 @@ class MarkdownExporter:
         quality=None,
         semantic=None,
         terminology_issues=None,
+        filename: str | None = None,
     ) -> ExportResult:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -69,7 +70,7 @@ class MarkdownExporter:
             logger.error("integrity check failed, article file not written: %s", integrity_issues)
             return ExportResult(None, report_path, report["totals"], integrity)
 
-        md_path = out_dir / "article.zh-CN.md"
+        md_path = out_dir / (f"{sanitize_filename(filename)}.zh-CN.md" if filename else "article.zh-CN.md")
         md_path.write_text(output, encoding="utf-8")
         return ExportResult(md_path, report_path, report["totals"], integrity)
 
@@ -144,3 +145,12 @@ def n_is_protected(node_type: NodeType) -> bool:
         NodeType.HTML_BLOCK,
         NodeType.YAML_FRONT_MATTER,
     }
+
+
+def sanitize_filename(name: str) -> str:
+    """Make a title safe as a filename, capped at 100 chars."""
+    import re
+
+    safe = re.sub(r'[\\/:*?"<>|\n\r\t]', "-", name.strip())
+    safe = re.sub(r"\s+", " ", safe).strip().strip(". ")
+    return safe[:100] or "article"

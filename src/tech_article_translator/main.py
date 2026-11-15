@@ -207,7 +207,10 @@ def _post_export(doc, args, export_result) -> None:
 
 def _export_and_copy_images(doc, args, outcomes) -> int:
     exporter = MarkdownExporter()
-    export_result = exporter.export(doc, Path(args.output), outcomes=outcomes)
+    title = getattr(args, "title_hint", None) or _guess_title_from_text(doc.source_text)
+    export_result = exporter.export(
+        doc, Path(args.output), outcomes=outcomes, filename=title
+    )
     if export_result.md_path is None:
         print(f"完整性校验失败，未导出文章文件；报告：{export_result.report_path}")
         return 2
@@ -372,6 +375,7 @@ def _translate_persisted(args) -> int:
         return 1
     doc, result, task = outcome
     _print_result_summary(result)
+    args.title_hint = _guess_title_from_text(text if 'text' in dir() else doc.source_text)
     print(f"任务：{task.id}（状态 {task.status.value}，进度 {task.progress:.0%}）")
     if task.status != TranslationTaskStatus.COMPLETED:
         print(f"可用 --resume 继续未完成的分段（--db {db_path}）")
