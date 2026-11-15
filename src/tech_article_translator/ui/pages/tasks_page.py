@@ -98,6 +98,7 @@ class TasksPage(QWidget):
 
     def _render(self, tasks) -> None:
         selected_id = self.selected_task.id if self.selected_task is not None else None
+        scroll_pos = self.task_table.verticalScrollBar().value()
         self.task_table.setRowCount(0)
         for item in tasks:
             task, title = (item if isinstance(item, tuple) else (item, item.article_id))
@@ -124,9 +125,11 @@ class TasksPage(QWidget):
                     self.task_table.blockSignals(True)
                     self.task_table.setCurrentCell(row, 0)
                     self.task_table.blockSignals(False)
+                    self.task_table.verticalScrollBar().setValue(scroll_pos)
                     return
         self.task_table.setCurrentCell(0, 0)
         self._select_task(unpacked[0][0])
+        self.task_table.verticalScrollBar().setValue(scroll_pos)
 
     def _on_task_selected(self, row: int, _column: int) -> None:
         task_id = self.task_table.item(row, 0).text()
