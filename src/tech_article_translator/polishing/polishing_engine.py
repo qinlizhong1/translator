@@ -1,0 +1,204 @@
+"""PolishingEngine: per-node Chinese article polishing.
+
+Each translatable top-level node gets its own provider call with heavy
+context (chapter + prev polished + next original). This guarantees 1:1
+mapping between input and output, preserving structure by construction.
+"""
+
+import logging
+from dataclasses import dataclass, field
+from typing import Callable
+
+from tech_article_translator.core.config import EngineConfig
+from tech_article_translator.models import (
+    ArticleAnalysis,
+    ChunkStatus,
+    NodeTranslationStatus,
+    NodeType,
+    ParsedDocument,
+)
+from tech_article_translator.models import ChunkConfig
+from tech_article_translator.providers.base import BaseLLMProvider
+from tech_article_translator.translation.chunker import Chunker
+from tech_article_translator.translation.inline_protector import InlineProtector
+from tech_article_translator.translation.terminology_manager import TerminologyManager
+from tech_article_translator.providers.tokens import TokenEstimator
+from tech_article_translator.polishing.polishing_prompt import (
+    PolishContext,
+    PolishingPromptManager,
+)
+from tech_article_translator.polishing.semantic_guard import (
+    GuardResult,
+    SemanticGuardL1,
+)
+
+logger = logging.getLogger("tech_article_translator.polishing.engine")
+
+
+@dataclass
+class PolishChunkOutcome:
+    node_id: str
+    status: ChunkStatus
+    guard_result: GuardResult | None = None
+    issues: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PolishResult:
+    outcomes: list[PolishChunkOutcome] = field(default_factory=list)
+    polished_nodes: int = 0
+    failed_nodes: int = 0
+    guard_rejections: int = 0
+    aborted_reason: str | None = None
+
+
+class PolishingEngine:
+    def __init__(
+        self,
+        provider: BaseLLMProvider,
+        terminology: TerminologyManager,
+        chunk_config: ChunkConfig | None = None,
+        polishing_config: EngineConfig | None = None,
+        level: str = "standard",
+    ) -> None:
+        self.provider = provider
+        self.terminology = terminology
+        self.chunk_config = chunk_config or ChunkConfig()
+        self.polishing_config = polishing_config or EngineConfig()
+        self.level = level
+        self.estimator = TokenEstimator()
+        self.protector = InlineProtector()
+        self.chunker = Chunker(self.chunk_config, self.estimator, self.protector)
+        self.prompt_manager = PolishingPromptManager()
+        self.guard_l1 = SemanticGuardL1()
+
+    async def polish_document(
+        self,
+        doc: ParsedDocument,
+        analysis: ArticleAnalysis | None,
+        on_chunk_done: Callable | None = None,
+    ) -> PolishResult:
+        if analysis is None:
+            analysis = ArticleAnalysis(article_title="", summary="")
+
+        result = PolishResult()
+        top_nodes = doc.top_level_nodes
+        terminology = self.terminology.list_entries()
+
+        for index, node in enumerate(top_nodes):
+            if not node.is_translatable or node.is_manually_edited:
+                continue
+
+            original_text = node.raw.rstrip("\n")
+            if not original_text.strip():
+                continue
+
+            context = self._build_context(doc, analysis, node, index, top_nodes)
+            system, user = self.prompt_manager.build_polish_prompt(
+                original_text, context, self.level
+            )
+
+            try:
+                polished = await self.provider.complete(system, user, json_mode=False)
+            except Exception as error:
+                logger.warning("polish node %s failed: %s", node.node_id, error)
+                outcome = PolishChunkOutcome(
+                    node.node_id, ChunkStatus.FAILED, issues=[str(error)]
+                )
+                result.outcomes.append(outcome)
+                result.failed_nodes += 1
+                if on_chunk_done:
+                    on_chunk_done(node, outcome)
+                continue
+
+            polished = polished.strip()
+            if not polished:
+                outcome = PolishChunkOutcome(
+                    node.node_id, ChunkStatus.FAILED, issues=["empty_response"]
+                )
+                result.outcomes.append(outcome)
+                result.failed_nodes += 1
+                if on_chunk_done:
+                    on_chunk_done(node, outcome)
+                continue
+
+            guard_result = self.guard_l1.check(original_text, polished, terminology)
+            if not guard_result.passed:
+                logger.info(
+                    "node %s rejected by L1: %s",
+                    node.node_id,
+                    [v.detail for v in guard_result.violations],
+                )
+                result.guard_rejections += 1
+                outcome = PolishChunkOutcome(
+                    node.node_id,
+                    ChunkStatus.FAILED,
+                    guard_result=guard_result,
+                    issues=[f"guard:{v.check}:{v.detail}" for v in guard_result.violations],
+                )
+                result.outcomes.append(outcome)
+                result.failed_nodes += 1
+                if on_chunk_done:
+                    on_chunk_done(node, outcome)
+                continue
+
+            if node.node_type == NodeType.HEADING:
+                level_num = node.meta.get("level", 1)
+                polished = f"{'#' * level_num} {polished.lstrip('#').strip()}"
+
+            node.translated_content = polished + "\n"
+            node.translation_status = NodeTranslationStatus.COMPLETED
+
+            outcome = PolishChunkOutcome(node.node_id, ChunkStatus.COMPLETED)
+            result.outcomes.append(outcome)
+            result.polished_nodes += 1
+            if on_chunk_done:
+                on_chunk_done(node, outcome)
+
+        return result
+
+    def _build_context(
+        self,
+        doc: ParsedDocument,
+        analysis: ArticleAnalysis,
+        current_node,
+        index: int,
+        all_nodes: list,
+    ) -> PolishContext:
+        chapter_title = ""
+        chapter_summary = ""
+        for ch in doc.chapters:
+            if ch.chapter_id == current_node.chapter_id:
+                chapter_title = ch.title
+                break
+        for ch in analysis.chapters:
+            if ch.chapter_id == current_node.chapter_id:
+                chapter_summary = ch.summary
+                break
+
+        prev_paragraph_original = ""
+        prev_paragraph_polished = ""
+        next_paragraph_original = ""
+
+        for i in range(index - 1, -1, -1):
+            if all_nodes[i].node_type == NodeType.PARAGRAPH:
+                prev_paragraph_original = all_nodes[i].raw.strip()[:200]
+                if all_nodes[i].translated_content:
+                    prev_paragraph_polished = all_nodes[i].translated_content.strip()[-300:]
+                break
+
+        for i in range(index + 1, len(all_nodes)):
+            if all_nodes[i].node_type == NodeType.PARAGRAPH:
+                next_paragraph_original = all_nodes[i].raw.strip()[:200]
+                break
+
+        return PolishContext(
+            article_summary=analysis.summary,
+            chapter_title=chapter_title,
+            chapter_summary=chapter_summary,
+            prev_paragraph_original=prev_paragraph_original,
+            prev_paragraph_polished=prev_paragraph_polished,
+            next_paragraph_original=next_paragraph_original,
+            terminology=self.terminology.select_for_text(current_node.raw),
+            style=self.polishing_config.style,
+        )
