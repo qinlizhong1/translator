@@ -42,8 +42,13 @@ def _via_soup(html: str) -> str:
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript", "source", "template"]):
+    for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript", "template"]):
         tag.decompose()
+    # 只删除 <picture> 外的 <source>(避免 srcset 文本泄漏);
+    # <picture> 内的 <source> 保留供 _img_url() CDN 恢复
+    for tag in soup.find_all("source"):
+        if tag.parent is None or tag.parent.name != "picture":
+            tag.decompose()
 
     lines: list[str] = []
 
