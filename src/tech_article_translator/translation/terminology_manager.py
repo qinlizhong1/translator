@@ -103,9 +103,7 @@ class TerminologyManager:
         """Tolerant import: standard 7-column header, alias headers
         (英文/中文/English/Chinese/…), or headerless two-column files."""
         file_path = Path(path)
-        rows = list(
-            csv.reader(file_path.open(encoding="utf-8", newline=""))
-        )
+        rows = list(csv.reader(_open_csv_text(file_path)))
         if not rows:
             return 0
 
@@ -189,3 +187,19 @@ class TerminologyManager:
                     }
                 )
         return len(entries)
+
+
+def _open_csv_text(file_path: Path):
+    """Excel/WPS exports arrive as utf-8-sig or GBK; degrade gracefully."""
+    import io
+
+    raw = file_path.read_bytes()
+    for encoding in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        text = raw.decode("utf-8", errors="replace")
+    return io.StringIO(text, newline="")

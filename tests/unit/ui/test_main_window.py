@@ -72,3 +72,21 @@ def test_each_page_builds_and_has_title(qapp, tmp_path):
     finally:
         bridge.shutdown()
         window.deleteLater()
+
+
+def test_page_notify_shows_in_status_bar(qapp, tmp_path):
+    from tech_article_translator.storage.database import Database
+    from tech_article_translator.ui.services import AppService
+    from tech_article_translator.ui.workers import AsyncBridge
+
+    db = Database(tmp_path / "notify.sqlite3")
+    bridge = AsyncBridge()
+    window = MainWindow(AppService(db), bridge)
+    try:
+        window.switch_to("terminology")
+        page = window.stack.widget(window.page_index("terminology"))
+        page.notify.emit("导入 3 条")
+        assert "导入 3 条" in window.statusBar().currentMessage()
+    finally:
+        bridge.shutdown()
+        window.deleteLater()

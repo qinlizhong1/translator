@@ -79,6 +79,16 @@ class MainWindow(QMainWindow):
         self._editor_page = EditorPage(service, bridge)
         self._register_page("editor", self._editor_page, "文章编辑")
 
+        self.statusBar().showMessage("就绪")
+        for index in range(self.stack.count()):
+            widget = self.stack.widget(index)
+            notify = getattr(widget, "notify", None)
+            if notify is not None:
+                notify.connect(self._show_status)
+
+    def _show_status(self, message: str) -> None:
+        self.statusBar().showMessage(str(message), 8000)
+
     def _on_nav_changed(self, row: int) -> None:
         if 0 <= row < len(self._page_keys):
             self.stack.setCurrentIndex(row)

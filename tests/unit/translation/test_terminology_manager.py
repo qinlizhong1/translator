@@ -192,3 +192,24 @@ class TestCsvTwoColumnImport:
         assert manager.import_csv(path) == 1
         entry = manager.list_entries()[0]
         assert entry.priority == 3 and entry.domain == "体系结构"
+
+
+class TestCsvEncoding:
+    def test_bom_header_still_recognized(self, tmp_path):
+        path = tmp_path / "bom.csv"
+        path.write_bytes("英文,中文\nCache,缓存\n".encode("utf-8-sig"))
+        manager = TerminologyManager()
+        assert manager.import_csv(path) == 1
+        assert manager.list_entries()[0].source_term == "Cache"  # 表头没被当成数据
+
+    def test_gbk_encoded_file_imports(self, tmp_path):
+        path = tmp_path / "gbk.csv"
+        path.write_bytes("英文,中文\nCache Line,缓存行\n".encode("gbk"))
+        manager = TerminologyManager()
+        assert manager.import_csv(path) == 1
+        assert manager.list_entries()[0].target_term == "缓存行"
+
+    def test_import_zero_when_format_unknown(self, tmp_path):
+        path = tmp_path / "odd.csv"
+        path.write_text("只有一列\n", encoding="utf-8")
+        assert TerminologyManager().import_csv(path) == 0
