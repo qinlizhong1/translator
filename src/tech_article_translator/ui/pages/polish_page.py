@@ -65,10 +65,11 @@ class PolishPage(QWidget):
         self.provider_combo.addItems(list(PROVIDER_ITEMS))
         options.addRow("模型", self.provider_combo)
 
-        self.target_tokens = QSpinBox()
-        self.target_tokens.setRange(500, 60000)
-        self.target_tokens.setValue(3800)
-        options.addRow("每段目标 Token", self.target_tokens)
+        self.context_window = QSpinBox()
+        self.context_window.setRange(1, 5)
+        self.context_window.setValue(1)
+        self.context_window.setToolTip("润色每段时向前/向后各看几段,越大上下文越充分但耗时越长")
+        options.addRow("上下文窗口(前/后各几段)", self.context_window)
 
         output_row = QHBoxLayout()
         self.output_dir_edit = QLineEdit()
@@ -101,19 +102,19 @@ class PolishPage(QWidget):
             async def _load():
                 provider = await self.service.get_setting("default_provider", None)
                 export_dir = await self.service.get_setting("polish_export_dir", "data/exports/polished")
-                tokens = await self.service.get_setting("polish_chunk_size", 3800)
-                return provider, export_dir, tokens
+                ctx = await self.service.get_setting("polish_context_window", 1)
+                return provider, export_dir, ctx
             return _load()
 
         def done(payload):
-            provider, export_dir, tokens = payload
+            provider, export_dir, ctx = payload
             if provider:
                 for label, value in PROVIDER_ITEMS.items():
                     if value == provider:
                         self.provider_combo.setCurrentText(label)
                         break
             self.output_dir_edit.setText(export_dir or "data/exports/polished")
-            self.target_tokens.setValue(int(tokens or 3800))
+            self.context_window.setValue(int(ctx or 1))
 
         self.bridge.submit(factory, done, lambda _e: None)
 
@@ -173,7 +174,7 @@ class PolishPage(QWidget):
         provider_name = PROVIDER_ITEMS[self.provider_combo.currentText()]
         level = POLISH_LEVEL_MAP.get(self.polish_level_combo.currentText(), "deep")
         output_dir = self.output_dir_edit.text().strip()
-        tokens = self.target_tokens.value()
+        context_window = self.context_window.value()
 
         from tech_article_translator.ui.pages.new_translation_page import NewTranslationPage
         provider = NewTranslationPage._build_provider(provider_name)
@@ -181,7 +182,7 @@ class PolishPage(QWidget):
         def factory():
             async def run():
                 await self.service.set_setting("polish_export_dir", output_dir)
-                await self.service.set_setting("polish_chunk_size", tokens)
+                await self.service.set_setting("polish_context_window", context_window)
                 run_text, run_title = text, title
                 if url:
                     article = await self.service.fetch_url(url)
@@ -193,6 +194,7 @@ class PolishPage(QWidget):
                     provider=provider, provider_name=provider_name,
                     model_name=getattr(provider.config, "model", provider_name),
                     level=level,
+                    context_window=context_window,
                 )
                 article_id = f"p-{compute_content_hash(run_text)[:12]}"
                 return article_id

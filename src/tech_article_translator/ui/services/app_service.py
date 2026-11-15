@@ -395,6 +395,7 @@ class AppService:
         provider_name: str,
         model_name: str,
         level: str = "standard",
+        context_window: int = 1,
         cancel_event=None,
         progress_callback=None,
     ):
@@ -423,6 +424,7 @@ class AppService:
             chunk_config=CC(),
             polishing_config=EC(),
             level=level,
+            context_window=context_window,
         )
         return await manager.start_polish(
             article, doc, cancel_event=cancel_event, progress_callback=progress_callback

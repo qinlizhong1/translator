@@ -60,8 +60,10 @@ class PolishingEngine:
         chunk_config: ChunkConfig | None = None,
         polishing_config: EngineConfig | None = None,
         level: str = "standard",
+        context_window: int = 1,
     ) -> None:
         self.provider = provider
+        self.context_window = max(1, context_window)
         self.terminology = terminology
         self.chunk_config = chunk_config or ChunkConfig()
         self.polishing_config = polishing_config or EngineConfig()
@@ -216,17 +218,27 @@ class PolishingEngine:
         prev_paragraph_polished = ""
         next_paragraph_original = ""
 
+        # 上下文窗口:向前/向后各找 N 个段落
+        prev_originals = []
+        prev_polisheds = []
         for i in range(index - 1, -1, -1):
             if all_nodes[i].node_type == NodeType.PARAGRAPH:
-                prev_paragraph_original = all_nodes[i].raw.strip()[:200]
+                prev_originals.insert(0, all_nodes[i].raw.strip()[:200])
                 if all_nodes[i].translated_content:
-                    prev_paragraph_polished = all_nodes[i].translated_content.strip()[-300:]
-                break
+                    prev_polisheds.insert(0, all_nodes[i].translated_content.strip()[-300:])
+                if len(prev_originals) >= self.context_window:
+                    break
 
+        next_originals = []
         for i in range(index + 1, len(all_nodes)):
             if all_nodes[i].node_type == NodeType.PARAGRAPH:
-                next_paragraph_original = all_nodes[i].raw.strip()[:200]
-                break
+                next_originals.append(all_nodes[i].raw.strip()[:200])
+                if len(next_originals) >= self.context_window:
+                    break
+
+        prev_paragraph_original = "\n".join(prev_originals)
+        prev_paragraph_polished = "\n".join(prev_polisheds)
+        next_paragraph_original = "\n".join(next_originals)
 
         return PolishContext(
             article_summary=analysis.summary,
