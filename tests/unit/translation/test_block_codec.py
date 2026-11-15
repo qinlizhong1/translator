@@ -58,12 +58,16 @@ class TestListCodecRebuild:
         result = ListCodec().rebuild(container.raw, items, translations)
         assert "  - 贝塔一" in result.splitlines()
 
-    def test_item_count_mismatch_raises(self):
-        text = "- a\n- b\n- c\n"
+    def test_partial_items_translate_matching_lines_only(self):
+        # 传入项子集:能对上的行照常替换,对不上的行保留原文,不报错
+        text = "- aaa\n- bbb\n- ccc\n"
         container, items = parse_items_and_container(text)
-        translations = {s.segment_id: s.text for s in ListCodec().extract(items)}
-        with pytest.raises(BlockStructureError):
-            ListCodec().rebuild(container.raw, items[1:], translations)
+        translations = {f"{i.node_id}#it": i.raw[2:].strip() + "译" for i in items}
+        result = ListCodec().rebuild(container.raw, items[1:], translations)
+        lines = result.splitlines()
+        assert lines[0] == "- aaa"
+        assert lines[1] == "- bbb译"
+        assert lines[2] == "- ccc译"
 
 
 def parse_quote(text: str):
@@ -128,3 +132,28 @@ class TestQuoteCodecRebuild:
         )
         with pytest.raises(BlockStructureError):
             QuoteCodec().rebuild(container.raw, [orphan], ["x\n"])
+
+
+class TestListCodecRobustMatching:
+    def test_reordered_items_still_map_by_fingerprint(self):
+        # 复现 Kafka 文章的错位形态:项序与行序不一致时,按指纹各自落位
+        text = "- alpha\n- Auto.offset.reset\n- gamma\n"
+        container, items = parse_items_and_container(text)
+        shuffled = [items[2], items[0], items[1]]
+        wanted = {"alpha": "甲", "Auto.offset.reset": "乙", "gamma": "丙"}
+        translations = {
+            f"{i.node_id}#it": wanted[ListCodec._item_text(i)] for i in shuffled
+        }
+        result = ListCodec().rebuild(container.raw, shuffled, translations)
+        lines = result.splitlines()
+        assert lines[0] == "- 甲"
+        assert lines[1] == "- 乙"
+        assert lines[2] == "- 丙"
+
+    def test_item_without_matching_line_raises(self):
+        text = "- alpha\n- beta\n"
+        container, items = parse_items_and_container(text)
+        items[0] = items[0].model_copy(update={"raw": "- ghost\n"})
+        translations = {f"{i.node_id}#it": f"译{i.sequence}" for i in items}
+        with pytest.raises(BlockStructureError):
+            ListCodec().rebuild(container.raw, items, translations)

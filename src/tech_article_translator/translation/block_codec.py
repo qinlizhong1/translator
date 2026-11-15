@@ -49,7 +49,7 @@ class ListCodec:
             (item.meta.get("indent", 0), item.meta.get("marker", "")) for item in items
         }
         out: list[str] = []
-        item_index = 0
+        remaining = list(items)
         for line in lines:
             match = _LIST_LINE.match(line)
             line_is_item_shaped = (
@@ -59,15 +59,20 @@ class ListCodec:
             if not line_is_item_shaped:
                 out.append(line)
                 continue
-            if item_index >= len(items):
-                raise BlockStructureError(
-                    f"unhandled list-item line remains: {line!r}"
-                )
-            item = items[item_index]
-            if not self._line_belongs_to(line, item):
-                raise BlockStructureError(
-                    f"list item {item.node_id} does not match line {line!r}"
-                )
+            position = next(
+                (
+                    index
+                    for index, item in enumerate(remaining)
+                    if self._line_belongs_to(line, item)
+                ),
+                None,
+            )
+            if position is None:
+                # 行与所有剩余项的指纹都不匹配(解析扁平化错位等):
+                # 保留原行、不写错内容;对应项等待后续行。
+                out.append(line)
+                continue
+            item = remaining.pop(position)
             segment_id = f"{item.node_id}#it"
             if segment_id not in translations:
                 raise BlockStructureError(f"missing translation for {segment_id}")
@@ -76,10 +81,10 @@ class ListCodec:
             separator = match.group(3)
             translated = translations[segment_id].rstrip("\n")
             out.append(f"{indent}{marker}{separator}{translated}{self._ending_of(line)}")
-            item_index += 1
-        if item_index != len(items):
+        if remaining:
             raise BlockStructureError(
-                f"located {item_index} of {len(items)} list items in container"
+                f"located {len(items) - len(remaining)} of {len(items)} list items; "
+                f"unmatched: {[i.node_id for i in remaining]}"
             )
         return "".join(out)
 
