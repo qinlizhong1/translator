@@ -46,8 +46,8 @@ class NewTranslationPage(QWidget):
 
         source_form = QFormLayout()
         file_row = QHBoxLayout()
-        self.file_button = QPushButton("选择 Markdown 文件…")
-        self.file_label = QLabel("未选择文件(可拖放到本页)")
+        self.file_button = QPushButton("选择文件…")
+        self.file_label = QLabel("未选择文件(.md / .html,可拖放到本页)")
         file_row.addWidget(self.file_button)
         file_row.addWidget(self.file_label, 1)
         source_form.addRow("文件", file_row)
@@ -148,14 +148,20 @@ class NewTranslationPage(QWidget):
         paths = [
             url.toLocalFile()
             for url in event.mimeData().urls()
-            if url.isLocalFile() and url.toLocalFile().endswith((".md", ".markdown"))
+            if url.isLocalFile() and url.toLocalFile().endswith(
+                (".md", ".markdown", ".html", ".htm")
+            )
         ]
         if paths:
             self.handle_file_paths(paths)
 
     def _pick_file(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "选择 Markdown 文件", "", "Markdown (*.md *.markdown);;所有文件 (*)"
+            self,
+            "选择文章文件",
+            "",
+            "文章 (*.md *.markdown *.html *.htm);;Markdown (*.md *.markdown);;"
+            "HTML (*.html *.htm);;所有文件 (*)",
         )
         if path:
             self.handle_file_paths([path])
@@ -183,7 +189,17 @@ class NewTranslationPage(QWidget):
         if self.selected_path:
             from pathlib import Path
 
-            text = Path(self.selected_path).read_text(encoding="utf-8")
+            raw = Path(self.selected_path).read_text(encoding="utf-8")
+            if self.selected_path.lower().endswith((".html", ".htm")):
+                from tech_article_translator.core.exceptions import TranslationAppError
+                from tech_article_translator.parsers.html_parser import html_to_markdown
+
+                try:
+                    raw = html_to_markdown(raw)
+                except TranslationAppError as error:
+                    self.notify.emit(f"HTML 导入失败:{error}")
+                    raise
+            text = raw
             source_path = self.selected_path
         else:
             text = self.paste_box.toPlainText()

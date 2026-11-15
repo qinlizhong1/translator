@@ -102,3 +102,24 @@ def test_style_choices_available(qtbot):
     page, _, _ = make_page(qtbot)
     styles = [page.style_combo.itemText(i) for i in range(page.style_combo.count())]
     assert any("专业" in s for s in styles)
+
+
+class TestHtmlFileSupport:
+    def test_drop_accepts_html(self, qtbot):
+        page, _, _ = make_page(qtbot)
+        page.handle_file_paths(["/tmp/a.html"])
+        assert page.selected_path == "/tmp/a.html"
+
+    def test_collect_converts_html_to_markdown(self, qtbot, tmp_path):
+        html = tmp_path / "art.html"
+        html.write_text(
+            "<html><body><h1>Cache Guide</h1><p>Caches reduce latency here.</p></body></html>",
+            encoding="utf-8",
+        )
+        page, _, _ = make_page(qtbot)
+        page.handle_file_paths([str(html)])
+        args = page.collect_start_arguments()
+        assert "# Cache Guide" in args["text"]
+        assert "Caches reduce latency" in args["text"]
+        assert "<h1>" not in args["text"]
+        assert args["title_hint"] == "Cache Guide"

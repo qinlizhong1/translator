@@ -7,7 +7,8 @@ def html_to_markdown(html: str) -> str:
     """Soup-first: trafilatura 2.x markdown output is flat text, so the
     structure-aware conversion is primary; trafilatura is the fallback."""
     markdown = _via_soup(html)
-    if len(markdown) < 80:
+    non_empty = [line for line in markdown.splitlines() if line.strip()]
+    if len(markdown) < 20 or len(non_empty) < 2:
         markdown = _via_trafilatura(html) or markdown
     if not markdown.strip():
         raise ParseError("HTML 中未找到可导入的正文内容")
