@@ -95,7 +95,10 @@ class ListCodec:
         indent, marker, _, line_text = match.groups()
         if len(indent) != item.meta.get("indent", 0) or marker != item.meta.get("marker", ""):
             return False
-        return line_text.strip() == self._item_text(item).strip()
+        # 惰性续行项的 raw 含多行,指纹只认首行(标记行)文本;
+        # 续行由 rebuild 原样保留。
+        first_line = self._item_text(item).split("\n", 1)[0]
+        return line_text.strip() == first_line.strip()
 
     @staticmethod
     def _ending_of(line: str) -> str:

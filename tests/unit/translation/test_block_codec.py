@@ -157,3 +157,36 @@ class TestListCodecRobustMatching:
         translations = {f"{i.node_id}#it": f"译{i.sequence}" for i in items}
         with pytest.raises(BlockStructureError):
             ListCodec().rebuild(container.raw, items, translations)
+
+
+class TestLazyContinuationItem:
+    def test_first_line_fingerprint_matches_multiline_item(self):
+        # 复现 Kafka 文章形态:项带惰性续行(第二行无标记)
+        from tech_article_translator.models import DocumentNode, NodeType
+
+        item = DocumentNode(
+            node_id="n0065", node_type=NodeType.LIST_ITEM, sequence=65,
+            chapter_id="ch000",
+            raw="- Auto.offset.reset\nKafka consumer supports only at-most-once.\n",
+            meta={"marker": "-", "indent": 0},
+        )
+        codec = ListCodec()
+        assert codec._line_belongs_to("- Auto.offset.reset\n", item)
+
+    def test_rebuild_translates_marker_line_keeps_continuation(self):
+        from tech_article_translator.models import DocumentNode, NodeType
+
+        item = DocumentNode(
+            node_id="n0065", node_type=NodeType.LIST_ITEM, sequence=65,
+            chapter_id="ch000",
+            raw="- Auto.offset.reset\nKafka consumer supports only at-most-once.\n",
+            meta={"marker": "-", "indent": 0},
+        )
+        container_raw = "- enable.auto.commit\n- Auto.offset.reset\nKafka consumer supports only at-most-once.\n"
+        result = ListCodec().rebuild(
+            container_raw, [item], {"n0065#it": "自动重置(说明见下)"}
+        )
+        lines = result.splitlines()
+        assert lines[0] == "- enable.auto.commit"  # 其余行不动
+        assert lines[1] == "- 自动重置(说明见下)"
+        assert lines[2] == "Kafka consumer supports only at-most-once."  # 续行原样
