@@ -119,3 +119,27 @@ class TestOutputDirColumn:
         page.refresh()
         page.table.cellClicked.emit(0, 4)
         assert opened == []
+
+
+@pytest.fixture
+def monkeypatch_chdir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+
+class TestRelativeDirPath:
+    def test_relative_dir_resolved_to_absolute_before_open(self, qtbot, monkeypatch, monkeypatch_chdir):
+        opened = []
+        monkeypatch.setattr(
+            "tech_article_translator.ui.pages.articles_page.QDesktopServices.openUrl",
+            lambda url: opened.append(url.toString()),
+        )
+        monkeypatch.setattr(
+            "tech_article_translator.ui.pages.articles_page.Path.is_dir",
+            lambda self: True,
+        )
+        service = FakeDirService([make_article("a-1", "缓存")], {"a-1": "data/exports"})
+        page = ArticlesPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.refresh()
+        page.table.cellClicked.emit(0, 4)
+        assert opened and opened[0].startswith("file:///") and "data/exports" in opened[0]

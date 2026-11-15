@@ -108,7 +108,7 @@ class ArticlesPage(QWidget):
         if not output_dir:
             self.notify.emit("该文章还没有导出记录(先在编辑页导出一次)")
             return
-        path = Path(output_dir)
+        path = Path(output_dir).expanduser().resolve()
         if not path.is_dir():
             self.notify.emit(f"目录不存在:{output_dir}")
             return
