@@ -108,7 +108,9 @@ class PolishingEngine:
                 result.outcomes.append(outcome)
                 result.failed_nodes += 1
                 if on_chunk_done:
-                    on_chunk_done(node, outcome)
+                    _result = on_chunk_done(node, outcome)
+                    if hasattr(_result, '__await__'):
+                        await _result
                 continue
 
             polished = polished.strip()
@@ -119,7 +121,9 @@ class PolishingEngine:
                 result.outcomes.append(outcome)
                 result.failed_nodes += 1
                 if on_chunk_done:
-                    on_chunk_done(node, outcome)
+                    _result = on_chunk_done(node, outcome)
+                    if hasattr(_result, '__await__'):
+                        await _result
                 continue
 
             guard_result = self.guard_l1.check(original_text, polished, terminology)
@@ -139,7 +143,9 @@ class PolishingEngine:
                 result.outcomes.append(outcome)
                 result.failed_nodes += 1
                 if on_chunk_done:
-                    on_chunk_done(node, outcome)
+                    _result = on_chunk_done(node, outcome)
+                    if hasattr(_result, '__await__'):
+                        await _result
                 continue
 
             if node.node_type == NodeType.HEADING:
@@ -153,7 +159,9 @@ class PolishingEngine:
             result.outcomes.append(outcome)
             result.polished_nodes += 1
             if on_chunk_done:
-                on_chunk_done(node, outcome)
+                _r = on_chunk_done(node, outcome)
+                if hasattr(_r, "__await__"):
+                    await _r
 
         return result
 

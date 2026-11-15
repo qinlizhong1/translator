@@ -32,6 +32,16 @@ class MockProvider(BaseLLMProvider):
         super().__init__(config or ProviderConfig(name="mock", model="mock"))
 
     async def complete(self, system: str, user: str, *, json_mode: bool = True) -> str:
+        if "润色" in system or "polish" in system.lower():
+            marker = "【待润色段落】\n"
+            idx = user.find(marker)
+            if idx >= 0:
+                text = user[idx + len(marker):]
+                end = text.find("\n请直接输出")
+                if end > 0:
+                    text = text[:end].strip()
+                return text.lstrip("# ").strip()
+            return user
         if "翻译" in system or "translation" in system.lower():
             return self._translate(user)
         if "汇总" in system:

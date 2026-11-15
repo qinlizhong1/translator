@@ -554,6 +554,85 @@ def cmd_gui(args) -> int:
     return code
 
 
+def cmd_polish(args) -> int:
+    _load_dotenv()
+    setup_logging()
+    text = _read_input(args.input)
+
+    async def run():
+        from tech_article_translator.models import Article, compute_content_hash
+        from tech_article_translator.parsers import MarkdownParser
+        from tech_article_translator.polishing.polishing_task_manager import (
+            PolishingTaskManager,
+        )
+        from tech_article_translator.providers.factory import build_provider
+        from tech_article_translator.providers.mock_provider import MockProvider
+        from tech_article_translator.storage.database import Database
+        from tech_article_translator.storage.repositories.terminology_repo import (
+            TerminologyRepository,
+        )
+        from tech_article_translator.translation.terminology_manager import TerminologyManager
+
+        if args.mock:
+            provider = MockProvider()
+            provider_name = "mock"
+        else:
+            provider = build_provider(args.provider)
+            provider_name = args.provider
+
+        db_path = Path(args.db) if args.db else AppSettings().database_path
+        db = Database(db_path)
+        await db.connect()
+        try:
+            await db.migrate()
+            content_hash = compute_content_hash(text)
+            article = Article(
+                id=f"p-{content_hash[:12]}",
+                title=_guess_title_from_text(text),
+                source_type="paste",
+                source_path=str(Path(args.input).resolve()),
+                original_content=text,
+                original_content_hash=content_hash,
+            )
+            doc = MarkdownParser().parse(text)
+            manager = PolishingTaskManager(
+                provider=provider,
+                db=db,
+                terminology_manager=await TerminologyRepository(db).to_manager(),
+                provider_name=provider_name,
+                model_name=getattr(provider.config, "model", provider_name),
+                level=args.level,
+            )
+
+            def on_progress(node, outcome):
+                print(f"  [{node.node_id}] {outcome.status.value}")
+
+            result = await manager.start_polish(article, doc, progress_callback=on_progress)
+            print(f"润色完成:{result.polished_nodes} 节点成功,{result.failed_nodes} 失败")
+            if result.guard_rejections:
+                print(f"L1 保护拒绝:{result.guard_rejections} 段(技术准确性保护)")
+
+            # 导出
+            from tech_article_translator.export import MarkdownExporter
+            from tech_article_translator.export.markdown_exporter import translated_title
+
+            exporter = MarkdownExporter()
+            title = translated_title(doc) or _guess_title_from_text(text)
+            export_result = exporter.export(doc, Path(args.output), filename=title)
+            if export_result.md_path:
+                print(f"导出:{export_result.md_path}")
+            else:
+                print("完整性校验失败,未导出")
+            return result
+        finally:
+            await db.close()
+
+    result = asyncio.run(run())
+    if result is None:
+        return 1
+    return 0 if result.failed_nodes == 0 else 1
+
+
 def cmd_check(args) -> int:
     _load_dotenv()
     setup_logging()
@@ -637,6 +716,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     fetch.add_argument("url")
     fetch.add_argument("-o", "--output", default=None, help="输出 .md 路径(默认 data/articles/<slug>.md)")
     fetch.set_defaults(func=cmd_fetch)
+
+    polish = sub.add_parser("polish", help="中文机翻文章润色")
+    polish.add_argument("input", help="中文机翻文章路径(.md)")
+    polish.add_argument("-o", "--output", default="data/exports/polished", help="输出目录")
+    polish.add_argument("--level", default="standard", choices=["light", "standard", "deep"])
+    polish.add_argument("--provider", default="deepseek", choices=["openai", "deepseek", "glm", "mock"])
+    polish.add_argument("--mock", action="store_true")
+    polish.add_argument("--db", default=None)
+    polish.set_defaults(func=cmd_polish)
 
     check = sub.add_parser("check", help="质量检查(结构/图片/术语,--semantic 加语义检查)")
     check.add_argument("input", help="原文 Markdown 路径(按内容哈希定位已译文章)")
