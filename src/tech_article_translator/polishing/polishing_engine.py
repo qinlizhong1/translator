@@ -158,7 +158,27 @@ class PolishingEngine:
 
             if node.node_type == NodeType.HEADING:
                 level_num = node.meta.get("level", 1)
-                polished = f"{'#' * level_num} {polished.lstrip('#').strip()}"
+                stripped = polished.lstrip("#").strip()
+                # heading 润色结果必须是单行、长度接近原文;模型返回
+                # 标题+整段正文时拒绝(保留原 heading)
+                if "\n" in stripped or len(stripped) > len(original_text) * 3:
+                    logger.info(
+                        "heading %s polish produced multi-line/oversized output, rejected",
+                        node.node_id,
+                    )
+                    result.guard_rejections += 1
+                    outcome = PolishChunkOutcome(
+                        node.node_id, ChunkStatus.FAILED,
+                        issues=["heading_corrupted:model returned heading+body"],
+                    )
+                    result.outcomes.append(outcome)
+                    result.failed_nodes += 1
+                    if on_chunk_done:
+                        _r = on_chunk_done(node, outcome)
+                        if hasattr(_r, "__await__"):
+                            await _r
+                    continue
+                polished = f"{'#' * level_num} {stripped}"
 
             node.translated_content = polished + "\n"
             node.translation_status = NodeTranslationStatus.COMPLETED
