@@ -63,6 +63,11 @@ class NewTranslationPage(QWidget):
         layout.addLayout(source_form)
 
         options = QFormLayout()
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItems(["英文翻译", "中文润色"])
+        self.mode_combo.currentTextChanged.connect(self._on_mode_changed)
+        options.addRow("工作模式", self.mode_combo)
+
         self.style_combo = QComboBox()
         self.style_combo.addItems(list(STYLE_ITEMS))
         options.addRow("翻译风格", self.style_combo)
@@ -70,6 +75,11 @@ class NewTranslationPage(QWidget):
         self.provider_combo = QComboBox()
         self.provider_combo.addItems(list(PROVIDER_ITEMS))
         options.addRow("模型", self.provider_combo)
+
+        self.polish_level_combo = QComboBox()
+        self.polish_level_combo.addItems(["标准润色", "轻度润色", "深度润色"])
+        self.polish_level_combo.setEnabled(False)
+        options.addRow("润色强度", self.polish_level_combo)
 
         self.image_combo = QComboBox()
         self.image_combo.addItems(list(IMAGE_MODES))
@@ -133,6 +143,15 @@ class NewTranslationPage(QWidget):
             self.output_dir_edit.setText(value or default)
 
         self.bridge.submit(factory, done, lambda _e: None)
+
+    POLISH_LEVEL_MAP = {"轻度润色": "light", "标准润色": "standard", "深度润色": "deep"}
+
+    def _on_mode_changed(self, text: str) -> None:
+        is_polish = "润色" in text
+        self.polish_level_combo.setEnabled(is_polish)
+        self.start_button.setText("开始润色" if is_polish else "开始翻译")
+        self.style_combo.setEnabled(not is_polish)
+        self.image_combo.setEnabled(not is_polish)
 
     def _browse_output_dir(self) -> None:
         current = self.output_dir_edit.text().strip() or ""
@@ -223,6 +242,10 @@ class NewTranslationPage(QWidget):
         if not args.get("url") and not args["text"].strip():
             self.notify.emit("请先填写 URL、选择文件或粘贴文本")
             return
+        is_polish = "润色" in self.mode_combo.currentText()
+        if is_polish:
+            self._start_polish(args, output_dir)
+            return
         import asyncio
 
         provider = self._build_provider(args["provider_name"])
@@ -278,6 +301,39 @@ class NewTranslationPage(QWidget):
             self.bridge.submit(export_factory, done, lambda _e: None)
 
         self.bridge.submit(factory, on_done, self._on_error)
+        self.navigate.emit("tasks")
+
+    def _start_polish(self, args: dict, output_dir: str) -> None:
+        import asyncio
+
+        provider = self._build_provider(args["provider_name"])
+        level = self.POLISH_LEVEL_MAP.get(
+            self.polish_level_combo.currentText(), "standard"
+        )
+        url = args.get("url") or None
+
+        def factory():
+            async def run():
+                if url:
+                    article = await self.service.fetch_url(url)
+                    text = article.markdown + "\n"
+                    title = article.title
+                else:
+                    text = args["text"]
+                    title = args["title_hint"]
+                return await self.service.start_polishing(
+                    text=text,
+                    title_hint=title,
+                    source_path=args["source_path"],
+                    provider=provider,
+                    provider_name=args["provider_name"],
+                    model_name=getattr(provider.config, "model", args["provider_name"]),
+                    level=level,
+                )
+
+            return run()
+
+        self.bridge.submit(factory, lambda _r: self.notify.emit("润色完成"), self._on_error)
         self.navigate.emit("tasks")
 
     @staticmethod

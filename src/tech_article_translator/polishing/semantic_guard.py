@@ -185,3 +185,31 @@ class SemanticGuardL1:
                     )
                 )
         return violations
+
+
+class SemanticGuardL2:
+    """AI semantic check: detect technical meaning drift that L1 can't."""
+
+    def __init__(self, provider) -> None:
+        self.provider = provider
+
+    async def check(
+        self, original: str, polished: str, terminology=None
+    ) -> list[dict]:
+        system = (
+            "你是技术准确性审查专家。对比润色前后的文本,检查是否存在:"
+            "技术含义改变、因果关系颠倒、条件丢失、范围扩大/缩小、"
+            "确定性/可能性转换。"
+            '只输出 JSON:{"issues":[{"type":"...","detail":"...","severity":"high|medium|low"}]}'
+            "没有问题则输出 {\"issues\":[]}"
+        )
+        user = f"【润色前】\n{original}\n\n【润色后】\n{polished}"
+
+        from tech_article_translator.translation.response_parser import parse_json_payload
+
+        try:
+            raw = await self.provider.check_translation(system, user)
+            payload = parse_json_payload(raw)
+            return payload.get("issues", [])
+        except Exception:
+            return [{"type": "check_failed", "detail": "语义检查调用失败", "severity": "low"}]

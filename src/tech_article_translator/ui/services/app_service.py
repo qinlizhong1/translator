@@ -386,6 +386,48 @@ class AppService:
             ("DELETE FROM translation_tasks WHERE id = ?", (task_id,)),
         ])
 
+    async def start_polishing(
+        self,
+        text: str,
+        title_hint: str,
+        source_path: str | None,
+        provider,
+        provider_name: str,
+        model_name: str,
+        level: str = "standard",
+        cancel_event=None,
+        progress_callback=None,
+    ):
+        from tech_article_translator.core.config import EngineConfig as EC
+        from tech_article_translator.models import ChunkConfig as CC
+        from tech_article_translator.polishing.polishing_task_manager import (
+            PolishingTaskManager,
+        )
+
+        content_hash = compute_content_hash(text)
+        article = Article(
+            id=f"p-{content_hash[:12]}",
+            title=title_hint or "未命名文章",
+            source_type="paste" if source_path is None else "markdown",
+            source_path=source_path,
+            original_content=text,
+            original_content_hash=content_hash,
+        )
+        doc = self._parse(text)
+        manager = PolishingTaskManager(
+            provider=provider,
+            db=self.db,
+            terminology_manager=TerminologyManager(),
+            provider_name=provider_name,
+            model_name=model_name,
+            chunk_config=CC(),
+            polishing_config=EC(),
+            level=level,
+        )
+        return await manager.start_polish(
+            article, doc, cancel_event=cancel_event, progress_callback=progress_callback
+        )
+
     async def provider_hint(self, article_id: str) -> str:
         task = await self.tasks.latest_for_article(article_id)
         return task.provider if task else "mock"
