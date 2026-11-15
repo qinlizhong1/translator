@@ -74,7 +74,11 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(container)
 
         for key, title in NAV_ITEMS.items():
-            self._register_page(key, _build_page(key, service, bridge), title)
+            page = _build_page(key, service, bridge)
+            self._register_page(key, page, title)
+            navigate = getattr(page, "navigate", None)
+            if navigate is not None:
+                navigate.connect(self.switch_to)
 
         from tech_article_translator.ui.pages.articles_page import ArticlesPage
 
