@@ -92,6 +92,16 @@ class AppService:
                 result.append(article)
         return result
 
+    async def list_articles_with_dirs(self) -> list[tuple]:
+        """(article, output_dir|None) — stored export dir, falling back to
+        the current export_dir setting."""
+        default_dir = await self.settings.get("export_dir", None)
+        result = []
+        for article in await self.list_articles():
+            stored = await self.settings.get(f"export:{article.id}", None)
+            result.append((article, stored or default_dir))
+        return result
+
     async def delete_article(self, article_id: str) -> None:
         await self.db.execute_many(
             [
@@ -325,6 +335,7 @@ class AppService:
             source_dir = Path(article.source_path).parent
             ImageManager().copy_local_images(doc, source_dir, Path(out_dir))
         if export_result.md_path is not None:
+            await self.settings.set(f"export:{article_id}", str(out_dir))
             mode = await self.settings.get("image_mode", "keep")
             if mode == "download":
                 download = await ImageManager().download_remote_images(doc, Path(out_dir))

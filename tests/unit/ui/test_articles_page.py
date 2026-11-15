@@ -71,3 +71,51 @@ def test_delete_with_confirmation(qtbot, monkeypatch):
     )
     page.delete_button.click()
     assert service.deleted == ["a-1"]
+
+
+class FakeDirService(FakeService):
+    def __init__(self, articles, dirs):
+        super().__init__(articles)
+        self.dirs = dirs
+
+    async def list_articles_with_dirs(self):
+        return [(a, self.dirs.get(a.id)) for a in self.articles]
+
+
+class TestOutputDirColumn:
+    def test_dir_column_rendered(self, qtbot):
+        service = FakeDirService([make_article("a-1", "缓存")], {"a-1": "/tmp/out-x"})
+        page = ArticlesPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.refresh()
+        assert page.table.columnCount() == 5
+        assert page.table.item(0, 4).text() == "/tmp/out-x"
+        assert page._dirs["a-1"] == "/tmp/out-x"
+
+    def test_clicking_dir_cell_opens_finder(self, qtbot, monkeypatch, tmp_path):
+        (tmp_path / "sub").mkdir()
+        target = str(tmp_path / "sub")
+        opened = []
+        monkeypatch.setattr(
+            "tech_article_translator.ui.pages.articles_page.QDesktopServices.openUrl",
+            lambda url: opened.append(url.toString()),
+        )
+        service = FakeDirService([make_article("a-1", "缓存")], {"a-1": target})
+        page = ArticlesPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.refresh()
+        page.table.cellClicked.emit(0, 4)
+        assert opened and opened[0] == ("file://" + target)
+
+    def test_clicking_dir_without_dir_notifies(self, qtbot, monkeypatch):
+        opened = []
+        monkeypatch.setattr(
+            "tech_article_translator.ui.pages.articles_page.QDesktopServices.openUrl",
+            lambda url: opened.append(url),
+        )
+        service = FakeDirService([make_article("a-1", "缓存")], {})
+        page = ArticlesPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.refresh()
+        page.table.cellClicked.emit(0, 4)
+        assert opened == []

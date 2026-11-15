@@ -206,7 +206,9 @@ def test_full_flow_start_pause_resume_edit_export_restart(qapp, tmp_path):
 
         harness2.window.switch_to("articles")
         articles_page = harness2.window.stack.widget(harness2.window.page_index("articles"))
-        articles_page._render(harness2.call(harness2.service.list_articles))
+        articles_page._render(
+            harness2.call(harness2.service.list_articles_with_dirs)
+        )
         assert articles_page.table.rowCount() == 1
 
         harness2.window.open_editor(article_id)
