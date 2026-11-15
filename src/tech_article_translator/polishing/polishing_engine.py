@@ -145,7 +145,8 @@ class PolishingEngine:
             # 长度比例校验:润色结果不能是原文的 3 倍以上(防止短碎片被扩展成段落)
             orig_stripped = _re.sub(r"\s|[#*\-|>`]", "", original_text)
             pol_stripped = _re.sub(r"\s|[#*\-|>`]", "", polished)
-            if orig_stripped and len(pol_stripped) > len(orig_stripped) * 3:
+            ratio_limit = 5 if node.node_type == NodeType.HEADING else 3
+            if orig_stripped and len(pol_stripped) > len(orig_stripped) * ratio_limit:
                 logger.info(
                     "node %s rejected: polished %d chars vs original %d chars (>3x)",
                     node.node_id, len(pol_stripped), len(orig_stripped),

@@ -120,7 +120,10 @@ class PolishingTaskManager:
         # heading 保护拒绝是设计行为(L1/heading 校验),不导致任务失败;
         # 只有引擎异常(API 错误等)导致的 failed 才算失败
         guard_only = all(
-            any("guard:" in i or "heading_corrupted" in i for i in o.issues)
+            any(
+                "guard:" in i or "heading_corrupted" in i or "length_ratio" in i
+                for i in o.issues
+            )
             for o in result.outcomes if o.status.value == "failed"
         )
         status = (

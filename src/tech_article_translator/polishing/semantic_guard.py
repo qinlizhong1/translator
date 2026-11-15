@@ -72,8 +72,14 @@ class SemanticGuardL1:
 
     @staticmethod
     def _check_numbers(original: str, polished: str) -> list[GuardViolation]:
-        orig_nums = Counter(_NUMBER_RE.findall(original))
-        pol_nums = Counter(_NUMBER_RE.findall(polished))
+        # 剥离 URL 中的数字(日期/ID 等不属于正文技术数据)
+        import re as _re
+
+        _URL_RE = _re.compile(r"https?://\S+")
+        orig_clean = _URL_RE.sub("", original)
+        pol_clean = _URL_RE.sub("", polished)
+        orig_nums = Counter(_NUMBER_RE.findall(orig_clean))
+        pol_nums = Counter(_NUMBER_RE.findall(pol_clean))
         if orig_nums != pol_nums:
             missing = orig_nums - pol_nums
             added = pol_nums - orig_nums
@@ -87,8 +93,13 @@ class SemanticGuardL1:
 
     @staticmethod
     def _check_units(original: str, polished: str) -> list[GuardViolation]:
-        orig_units = Counter(m.group(1).lower() for m in _UNIT_RE.finditer(original))
-        pol_units = Counter(m.group(1).lower() for m in _UNIT_RE.finditer(polished))
+        import re as _re
+
+        _URL_RE = _re.compile(r"https?://\S+")
+        orig_clean = _URL_RE.sub("", original)
+        pol_clean = _URL_RE.sub("", polished)
+        orig_units = Counter(m.group(1).lower() for m in _UNIT_RE.finditer(orig_clean))
+        pol_units = Counter(m.group(1).lower() for m in _UNIT_RE.finditer(pol_clean))
         if orig_units != pol_units:
             return [
                 GuardViolation(
