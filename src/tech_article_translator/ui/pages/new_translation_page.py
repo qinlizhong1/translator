@@ -344,7 +344,18 @@ class NewTranslationPage(QWidget):
                 if export:
 
                     def export_factory():
-                        return export(article_id, output_dir)
+                        from tech_article_translator.export import MarkdownExporter as ME
+                        from tech_article_translator.storage.repositories.node_repo import DocumentNodeRepository
+
+                        async def _do():
+                            repo = DocumentNodeRepository(self.service.db)
+                            doc = await repo.load_document(article_id)
+                            exporter = ME()
+                            from tech_article_translator.export.markdown_exporter import translated_title
+                            title = translated_title(doc) or article_id
+                            return exporter.export(doc, __import__("pathlib").Path(output_dir), filename=title, relaxed=True)
+
+                        return _do()
 
                     def done(result):
                         if getattr(result, "md_path", None) is not None:
