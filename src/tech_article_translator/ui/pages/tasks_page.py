@@ -122,7 +122,9 @@ class TasksPage(QWidget):
                     self.task_table.blockSignals(False)
                     return
         self.task_table.setCurrentCell(0, 0)
-        self._select_task(tasks[0])
+        first = tasks[0]
+        first_task = first[0] if isinstance(first, tuple) else first
+        self._select_task(first_task)
 
     def _on_task_selected(self, row: int, _column: int) -> None:
         task_id = self.task_table.item(row, 0).text()
