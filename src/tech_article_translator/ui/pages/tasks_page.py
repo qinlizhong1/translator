@@ -92,6 +92,7 @@ class TasksPage(QWidget):
         self.notify.emit(f"任务加载失败:{error}")
 
     def _render(self, tasks) -> None:
+        selected_id = self.selected_task.id if self.selected_task is not None else None
         self.task_table.setRowCount(0)
         for task in tasks:
             row = self.task_table.rowCount()
@@ -103,8 +104,19 @@ class TasksPage(QWidget):
                 QTableWidgetItem(STATUS_LABELS.get(task.status.value, task.status.value)),
             )
             self.task_table.setItem(row, 3, QTableWidgetItem(f"{task.progress:.0%}"))
-        if tasks:
-            self._select_task(tasks[0])
+
+        if not tasks:
+            return
+        if selected_id is not None:
+            # 周期刷新重建表格后恢复用户的选中,详情保持不变
+            for row, task in enumerate(tasks):
+                if task.id == selected_id:
+                    self.task_table.blockSignals(True)
+                    self.task_table.setCurrentCell(row, 0)
+                    self.task_table.blockSignals(False)
+                    return
+        self.task_table.setCurrentCell(0, 0)
+        self._select_task(tasks[0])
 
     def _on_task_selected(self, row: int, _column: int) -> None:
         task_id = self.task_table.item(row, 0).text()

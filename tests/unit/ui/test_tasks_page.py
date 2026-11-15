@@ -142,3 +142,33 @@ def test_chunk_summary_rendered(qtbot):
             done(result)
     assert page.chunk_table.rowCount() == 1
     assert "completed" in page.chunk_table.item(0, 1).text()
+
+
+class TestSelectionSurvivesRefresh:
+    def test_user_selection_survives_periodic_refresh(self, qtbot):
+        t1 = make_task()
+        t2 = make_task()
+        t2.id = "task-2"
+        t2.article_id = "a-2"
+        t2.progress = 0.75
+        service = FakeService(tasks=[t1, t2])
+        page, _, _ = make_page(qtbot, service)
+        page.refresh()
+
+        # 用户点击第二行
+        page.task_table.cellClicked.emit(1, 0)
+        page._select_task(t2)
+        assert page.selected_task.id == "task-2"
+
+        # 1 秒定时器触发刷新:选中不能丢、详情不能跳回第一条
+        page.refresh()
+        assert page.task_table.currentRow() == 1
+        assert page.selected_task.id == "task-2"
+        assert page.progress_bar.value() == 75
+
+    def test_first_load_still_defaults_to_first_task(self, qtbot):
+        service = FakeService(tasks=[make_task()])
+        page, _, _ = make_page(qtbot, service)
+        page.refresh()
+        assert page.task_table.currentRow() == 0
+        assert page.selected_task is not None
