@@ -182,18 +182,19 @@ class PolishPage(QWidget):
             async def run():
                 await self.service.set_setting("polish_export_dir", output_dir)
                 await self.service.set_setting("polish_chunk_size", tokens)
+                run_text, run_title = text, title
                 if url:
                     article = await self.service.fetch_url(url)
-                    text = article.markdown + "\n"
-                    title = article.title
+                    run_text = article.markdown + "\n"
+                    run_title = article.title
                 await self.service.start_polishing(
-                    text=text, title_hint=title,
+                    text=run_text, title_hint=run_title,
                     source_path=self.selected_path,
                     provider=provider, provider_name=provider_name,
                     model_name=getattr(provider.config, "model", provider_name),
                     level=level,
                 )
-                article_id = f"p-{compute_content_hash(text)[:12]}"
+                article_id = f"p-{compute_content_hash(run_text)[:12]}"
                 return article_id
             return run()
 
