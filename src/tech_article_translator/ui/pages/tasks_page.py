@@ -113,18 +113,20 @@ class TasksPage(QWidget):
 
         if not tasks:
             return
+        # 统一解包为 (task, title) 列表,后续代码只操作 task
+        unpacked = [
+            (item if isinstance(item, tuple) else (item, item.article_id))
+            for item in tasks
+        ]
         if selected_id is not None:
-            # 周期刷新重建表格后恢复用户的选中,详情保持不变
-            for row, task in enumerate(tasks):
+            for row, (task, _title) in enumerate(unpacked):
                 if task.id == selected_id:
                     self.task_table.blockSignals(True)
                     self.task_table.setCurrentCell(row, 0)
                     self.task_table.blockSignals(False)
                     return
         self.task_table.setCurrentCell(0, 0)
-        first = tasks[0]
-        first_task = first[0] if isinstance(first, tuple) else first
-        self._select_task(first_task)
+        self._select_task(unpacked[0][0])
 
     def _on_task_selected(self, row: int, _column: int) -> None:
         task_id = self.task_table.item(row, 0).text()
