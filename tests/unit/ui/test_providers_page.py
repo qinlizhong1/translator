@@ -99,3 +99,47 @@ def test_settings_page_roundtrip(qtbot):
     page.save_button.click()
     assert service.settings["target_tokens"] == 3500
     assert service.settings["style"] in ("professional", "natural", "faithful", "popular")
+
+
+class TestProviderList:
+    def test_configured_providers_listed_and_prefilled(self, qtbot):
+        service = FakeService()
+        service.settings["providers"] = [
+            {"name": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-v4-pro"},
+        ]
+        service.settings["default_provider"] = "deepseek"
+        page = ProvidersPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.refresh()
+        assert page.provider_list.count() == 1
+        assert "deepseek" in page.provider_list.item(0).text()
+        # 表单回填默认模型,不再是空表单
+        assert page.name_edit.text() == "deepseek"
+        assert page.base_url_edit.text() == "https://api.deepseek.com"
+        assert page.model_edit.text() == "deepseek-v4-pro"
+
+    def test_clicking_list_item_loads_into_form(self, qtbot):
+        service = FakeService()
+        service.settings["providers"] = [
+            {"name": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-v4-pro"},
+            {"name": "glm", "base_url": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4-flash"},
+        ]
+        page = ProvidersPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.refresh()
+        page.provider_list.setCurrentRow(1)
+        assert page.name_edit.text() == "glm"
+        assert page.model_edit.text() == "glm-4-flash"
+
+    def test_delete_selected_removes_provider(self, qtbot):
+        service = FakeService()
+        service.settings["providers"] = [
+            {"name": "deepseek", "base_url": "", "model": "m"},
+        ]
+        page = ProvidersPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.refresh()
+        page.provider_list.setCurrentRow(0)
+        page.delete_button.click()
+        assert service.settings["providers"] == []
+        assert page.provider_list.count() == 0
