@@ -81,7 +81,13 @@ class MarkdownExporter:
         issues: list[str] = []
         output_doc = MarkdownParser().parse(output)
 
-        original_types = [n.node_type for n in doc.top_level_nodes]
+        # translated_content="" = 全文润色合并段落时被吸收的节点,
+        # 它们按设计从输出中消失,不参与结构比对
+        original_types = [
+            n.node_type
+            for n in doc.top_level_nodes
+            if n.translated_content != ""
+        ]
         output_types = [n.node_type for n in output_doc.top_level_nodes]
         if original_types != output_types:
             issues.append("top_level_structure_changed")

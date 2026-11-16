@@ -31,6 +31,41 @@ def make_docs(translated_text: str = DOC):
     return original, translated
 
 
+MERGED_DOC = (
+    "# 标题\n\n"
+    "第一段原文。\n\n"
+    "第二段原文。\n\n"
+    "```python\nx = 1\n```\n"
+)
+
+
+class TestAbsorbedNodeExport:
+    """全文润色合并段落后,被吸收节点 translated_content="":导出不得判结构损坏。"""
+
+    def test_absorbed_paragraph_exports_without_integrity_failure(self, tmp_path):
+        doc = MarkdownParser().parse(MERGED_DOC)
+        paragraphs = [
+            n for n in doc.top_level_nodes if n.node_type.value == "paragraph"
+        ]
+        assert len(paragraphs) == 2
+        for node in doc.top_level_nodes:
+            if node.node_type.value == "heading":
+                node.translated_content = node.raw
+            elif node.node_type.value == "paragraph":
+                node.translation_status = NodeTranslationStatus.COMPLETED
+        paragraphs[0].translated_content = "两段合并后的内容。\n"
+        paragraphs[1].translated_content = ""  # 被合并吸收
+
+        result = MarkdownExporter().export(doc, tmp_path / "out")
+
+        assert result.integrity == "ok"
+        assert result.md_path is not None
+        text = result.md_path.read_text(encoding="utf-8")
+        assert "两段合并后的内容。" in text
+        assert "第二段原文" not in text
+        assert "```python\nx = 1\n```" in text
+
+
 class TestReportGenerator:
     def test_quality_error_summary_fail(self):
         report = ReportGenerator().generate(
