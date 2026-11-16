@@ -4,6 +4,7 @@ from tech_article_translator.polishing.fulltext_batcher import (
     FulltextBatch,
     build_batches,
     build_batch_input,
+    graft_batch_output,
 )
 from tech_article_translator.providers.tokens import TokenEstimator
 from tech_article_translator.translation.inline_protector import InlineProtector
@@ -116,3 +117,72 @@ class TestBuildBatchInput:
         batch = self._batch("段落。\n\n```python\nx = 1\n```\n")
         result = build_batch_input(batch, InlineProtector())
         assert result.block_map["⟦B1⟧"] == "```python\nx = 1\n```\n"
+
+
+class TestGraftBatchOutput:
+    def _setup(self, markdown: str):
+        nodes = MarkdownParser().parse(markdown).top_level_nodes
+        batch = FulltextBatch(nodes=nodes)
+        batch_input = build_batch_input(batch, InlineProtector())
+        return batch, batch_input
+
+    def _updates_by_node(self, markdown: str, output: str):
+        batch, batch_input = self._setup(markdown)
+        updates = graft_batch_output(batch, batch_input, output)
+        return {u.node_id: u for u in updates}
+
+    def test_one_to_one_mapping(self):
+        markdown = "第一段内容甲。\n\n```python\nx = 1\n```\n\n第二段内容乙。\n"
+        output = "第一段内容甲(润色)。\n\n⟦B1⟧\n\n第二段内容乙(润色)。\n"
+        updates = self._updates_by_node(markdown, output)
+        paras = [
+            n for n in MarkdownParser().parse(markdown).top_level_nodes
+            if n.node_type == NodeType.PARAGRAPH
+        ]
+        assert updates[paras[0].node_id].content == "第一段内容甲(润色)。\n"
+        assert updates[paras[1].node_id].content == "第二段内容乙(润色)。\n"
+        assert updates[paras[0].node_id].status == "completed"
+
+    def test_two_sources_merged_into_one(self):
+        markdown = "卷积是一种数学运算。\n\n卷积描述了系统对输入的响应过程。\n"
+        output = "卷积是一种数学运算,它描述了一个系统对输入信号的响应过程。\n"
+        updates = self._updates_by_node(markdown, output)
+        paras = [
+            n for n in MarkdownParser().parse(markdown).top_level_nodes
+            if n.node_type == NodeType.PARAGRAPH
+        ]
+        # 贪心对齐按相似度决定合并文本落在哪个槽位(S2 相似度更高);
+        # 不变量是:内容恰好出现一次,另一槽被吸收为空
+        contents = [updates[p.node_id].content for p in paras]
+        merged = "卷积是一种数学运算,它描述了一个系统对输入信号的响应过程。\n"
+        assert contents.count(merged) == 1
+        assert "" in contents
+
+    def test_one_source_split_into_two(self):
+        markdown = "这是原始段落的完整内容,包含前后两个部分,前半部分讲概念,后半部分讲应用场景。\n"
+        output = (
+            "这是原始段落的完整内容,包含前后两个部分,前半部分讲概念。\n\n"
+            "后半部分讲应用场景。\n"
+        )
+        updates = self._updates_by_node(markdown, output)
+        para = [
+            n for n in MarkdownParser().parse(markdown).top_level_nodes
+            if n.node_type == NodeType.PARAGRAPH
+        ][0]
+        assert updates[para.node_id].content == (
+            "这是原始段落的完整内容,包含前后两个部分,前半部分讲概念。\n\n"
+            "后半部分讲应用场景。\n"
+        )
+
+    def test_heading_updated_placeholder_nodes_untouched(self):
+        markdown = "## 原始标题\n\n段落内容甲乙丙丁。\n\n| a | b |\n|---|---|\n"
+        output = "## 润色后的标题\n\n段落内容甲乙丙丁(润色)。\n\n⟦B1⟧\n"
+        batch, batch_input = self._setup(markdown)
+        updates = graft_batch_output(batch, batch_input, output)
+        by_node = {u.node_id: u for u in updates}
+        heading = [n for n in batch.nodes if n.node_type == NodeType.HEADING][0]
+        table = [n for n in batch.nodes if n.node_type == NodeType.TABLE][0]
+        para = [n for n in batch.nodes if n.node_type == NodeType.PARAGRAPH][0]
+        assert by_node[heading.node_id].content == "## 润色后的标题\n"
+        assert table.node_id not in by_node  # 占位符节点字节透传,无 update
+        assert by_node[para.node_id].content == "段落内容甲乙丙丁(润色)。\n"

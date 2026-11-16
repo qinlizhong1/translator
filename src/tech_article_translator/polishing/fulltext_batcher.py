@@ -1,10 +1,7 @@
-"""Fulltext deep polish: batching and batch input construction.
+"""Fulltext deep polish: batching, batch input construction, and grafting
+the rewritten output back onto the original node objects."""
 
-A batch is a contiguous run of top-level nodes sent to the model in one
-call. H1/H2 headings open a new batch; a token budget forces earlier
-splits so a single call never exceeds the model's comfortable window.
-"""
-
+import difflib
 import re
 from dataclasses import dataclass, field
 
@@ -14,6 +11,9 @@ from tech_article_translator.translation.inline_protector import InlineProtector
 
 _CHINESE_RE = re.compile(r"[一-鿿]")
 _PLACEHOLDER_NUM_RE = re.compile(r"⟦P(\d+)⟧")
+_BLOCK_TOKEN_RE = re.compile(r"^⟦B(\d+)⟧$")
+_HEADING_LINE_RE = re.compile(r"^#{1,6} ")
+_ALIGN_THRESHOLD = 0.35
 
 
 @dataclass
@@ -117,3 +117,153 @@ def build_batch_input(batch: FulltextBatch, protector: InlineProtector) -> Batch
         block_map=block_map,
         inline_placeholders=inline_map,
     )
+
+
+@dataclass
+class NodeUpdate:
+    node_id: str
+    content: str
+    status: str = "completed"
+
+
+def _norm_for_align(text: str) -> str:
+    return re.sub(r"\W", "", text, flags=re.UNICODE)
+
+
+def _parse_output_blocks(text: str) -> list[tuple[str, str]]:
+    """Split model output into ordered blocks: H(heading line) / B(token) /
+    P(paragraph). Blank lines separate paragraphs; soft line breaks inside
+    a paragraph are preserved."""
+    blocks: list[tuple[str, str]] = []
+    para_lines: list[str] = []
+
+    def flush():
+        nonlocal para_lines
+        if para_lines:
+            blocks.append(("P", "\n".join(para_lines).strip()))
+            para_lines = []
+
+    for line in text.splitlines():
+        stripped = line.strip()
+        if _BLOCK_TOKEN_RE.match(stripped):
+            flush()
+            blocks.append(("B", stripped))
+        elif _HEADING_LINE_RE.match(stripped):
+            flush()
+            blocks.append(("H", stripped))
+        elif not stripped:
+            flush()
+        else:
+            para_lines.append(line)
+    flush()
+    return blocks
+
+
+def _align_paragraphs(
+    sources: list[str], outputs: list[str]
+) -> dict[int, list[int]]:
+    """Map each source index to its output indices (split = several,
+    merge = some sources get nothing, absorbed by a sibling)."""
+    n, m = len(sources), len(outputs)
+    if n == 0 or m == 0:
+        return {i: [] for i in range(n)}
+
+    if n == m:
+        return {i: [i] for i in range(n)}
+
+    pairs: list[tuple[float, int, int]] = []
+    norm_sources = [_norm_for_align(s) for s in sources]
+    norm_outputs = [_norm_for_align(o) for o in outputs]
+    for i, ns in enumerate(norm_sources):
+        for j, no in enumerate(norm_outputs):
+            ratio = difflib.SequenceMatcher(None, ns, no).ratio()
+            if ratio >= _ALIGN_THRESHOLD:
+                pairs.append((ratio, i, j))
+    pairs.sort(key=lambda t: (-t[0], t[1], t[2]))
+
+    matched: dict[int, int] = {}
+    used_outputs: set[int] = set()
+    for _, i, j in pairs:
+        if i in matched or j in used_outputs:
+            continue
+        matched[i] = j
+        used_outputs.add(j)
+
+    result: dict[int, list[int]] = {i: [] for i in range(n)}
+    for i, j in matched.items():
+        result[i].append(j)
+    output_owner = {j: i for i, j in matched.items()}
+    for j in range(m):
+        if j in used_outputs:
+            continue
+        preceding = [jj for jj in output_owner if jj < j]
+        if preceding:
+            result[output_owner[max(preceding)]].append(j)
+        else:
+            first_input = min(result) if result else 0
+            result[first_input].append(j)
+    for indices in result.values():
+        indices.sort()
+    return result
+
+
+def graft_batch_output(
+    batch: FulltextBatch,
+    batch_input: BatchInput,
+    restored_output: str,
+) -> list[NodeUpdate]:
+    live_ids = {n.node_id for n in batch_input.live_nodes}
+    skipped_ids = {n.node_id for n in batch_input.skipped_nodes}
+    block_tokens = iter(batch_input.block_map)
+
+    input_blocks: list[tuple[str, object]] = []
+    for node in batch.nodes:
+        if node.node_id in skipped_ids:
+            continue
+        if node.node_id in live_ids:
+            kind = "H" if node.node_type == NodeType.HEADING else "P"
+            input_blocks.append((kind, node))
+        else:
+            input_blocks.append(("B", next(block_tokens)))
+
+    output_blocks = _parse_output_blocks(restored_output)
+    updates: list[NodeUpdate] = []
+
+    oi = 0
+    ii = 0
+    while ii < len(input_blocks):
+        kind, payload = input_blocks[ii]
+        if kind == "B":
+            if oi >= len(output_blocks) or output_blocks[oi] != ("B", payload):
+                raise ValueError(f"graft anchor mismatch at {payload}")
+            oi += 1
+            ii += 1
+            continue
+        if kind == "H":
+            if oi >= len(output_blocks) or output_blocks[oi][0] != "H":
+                raise ValueError(f"graft heading mismatch near {payload.node_id}")
+            updates.append(
+                NodeUpdate(payload.node_id, output_blocks[oi][1] + "\n")
+            )
+            oi += 1
+            ii += 1
+            continue
+        # P: collect the run of consecutive paragraph sources
+        sources: list[DocumentNode] = []
+        while ii < len(input_blocks) and input_blocks[ii][0] == "P":
+            sources.append(input_blocks[ii][1])
+            ii += 1
+        out_texts: list[str] = []
+        while oi < len(output_blocks) and output_blocks[oi][0] == "P":
+            out_texts.append(output_blocks[oi][1])
+            oi += 1
+        alignment = _align_paragraphs(
+            [s.raw.rstrip("\n") for s in sources], out_texts
+        )
+        for index, source in enumerate(sources):
+            owned = alignment.get(index, [])
+            content = "\n\n".join(out_texts[j] for j in owned) if owned else ""
+            updates.append(
+                NodeUpdate(source.node_id, content + "\n" if content else "")
+            )
+    return updates
