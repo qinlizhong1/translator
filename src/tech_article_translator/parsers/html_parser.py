@@ -12,6 +12,13 @@ def html_to_markdown(html: str) -> str:
     if "_files/" in html:
         # 保存的完整网页:用 soup(CDN URL 恢复)
         markdown = _via_soup(html)
+        # 尝试恢复公网图片 URL(域名检测 + 路径推断)
+        try:
+            recovered = recover_image_urls(html)
+            if recovered:
+                markdown = rewrite_image_urls_in_markdown(markdown, recovered)
+        except Exception:
+            pass  # URL 恢复失败不影响正文转换
     else:
         # 优先 trafilatura(剔除导航/页脚/推荐);无结构时回退 soup
         markdown = _via_trafilatura(html)
@@ -213,3 +220,144 @@ def extract_html_metadata(html: str) -> dict:
                 continue
 
     return {"url": url, "title": title, "author": author}
+
+
+def _candidate_post_urls(urls, limit: int = 3) -> list[str]:
+    """Rank cleaned URLs by path depth, excluding boilerplate pages.
+
+    Tag/category archives and asset files can be deeper than the actual
+    post URL, so pure depth sorting picks the wrong base for image
+    recovery — filter them before ranking."""
+    import re as _re
+
+    boilerplate = _re.compile(
+        r"(/tags?/|/categor(y|ies)/|/archives?/|/author/|/page/|/feed|/sitemap"
+        r"|favicon|\.css|\.js|\.xml|\.ico|\.json|\.txt|\.woff)",
+    )
+    clean = set()
+    for u in urls:
+        c = u.split("#")[0].split("?")[0].rstrip("/")
+        if c.startswith("http") and not boilerplate.search(c):
+            clean.add(c)
+    return sorted(clean, key=lambda u: len(u.split("/")), reverse=True)[:limit]
+
+
+def recover_image_urls(html: str) -> dict[str, str]:
+    """Recover public image URLs from saved-page HTML.
+
+    Strategy:
+    1. Detect source domain + blog post URL from absolute URLs in the HTML
+    2. Reconstruct public URLs using the post URL as base + common image dir patterns
+    3. Verify with HTTP HEAD requests
+    """
+    from bs4 import BeautifulSoup
+    import re as _re
+    import httpx as _httpx
+
+    soup = BeautifulSoup(html, "html.parser")
+
+    # 1. Collect all absolute URLs and group by domain
+    all_urls = []
+    for attr in ("src", "href"):
+        for tag in soup.find_all(attrs={attr: True}):
+            url = tag.get(attr, "")
+            if url.startswith("http"):
+                all_urls.append(url)
+
+    # Also scan raw HTML for URLs not in src/href (inline CSS, etc.)
+    for match in _re.finditer(r'https?://[a-zA-Z0-9._-]+/[^\s"\'<>]+', html[:100000]):
+        all_urls.append(match.group())
+
+    if not all_urls:
+        return {}
+
+    # Group by domain, skip non-source domains
+    _SKIP = ("google", "facebook", "twitter", "analytics", "font", "jsdelivr", "unpkg", "cdnjs", "gstatic", "gravatar")
+    domain_urls = {}
+    for url in all_urls:
+        match = _re.match(r"https?://([^/]+)(/.*)?", url)
+        if not match:
+            continue
+        dom = match.group(1)
+        if any(k in dom for k in _SKIP):
+            continue
+        domain_urls.setdefault(dom, set()).add(url)
+
+    if not domain_urls:
+        return {}
+
+    # 2. Build candidate bases from the most-referenced domain(s)
+    best_base_urls = []
+    ranked = sorted(domain_urls.items(), key=lambda kv: len(kv[1]), reverse=True)
+    for dom, urls in ranked[:2]:  # try top 2 domains
+        for url in _candidate_post_urls(urls):
+            best_base_urls.extend([
+                f"{url}/img",
+                f"{url}/images",
+                url,  # some blogs keep images directly in the post dir
+                f"{url}/assets/img",
+                f"{url}/assets/images",
+            ])
+        best_base_urls.extend([
+            f"https://{dom}/img",
+            f"https://{dom}/images",
+            f"https://{dom}/wp-content/uploads",
+        ])
+
+    # dedupe, keep order
+    seen = set()
+    bases = [b for b in best_base_urls if not (b in seen or seen.add(b))]
+
+    # 3. Collect local _files/ image references
+    local_images = {}
+    for img in soup.find_all("img"):
+        src = img.get("src", "")
+        if not src or "_files/" not in src:
+            continue
+        filename = src.split("/")[-1]
+        if filename:
+            local_images[src] = filename
+
+    if not local_images or not bases:
+        return {}
+
+    # 4. Per-image verification: try working base first, then remaining
+    # bases (mixed-origin images like wiki GIFs live elsewhere)
+    verified = {}
+    working_base = None
+    budget = 40  # bound total HEAD requests
+    try:
+        with _httpx.Client(timeout=5.0, follow_redirects=True) as client:
+            for src, fname in local_images.items():
+                if budget <= 0:
+                    break
+                order = ([working_base] if working_base else []) + [
+                    b for b in bases if b != working_base
+                ]
+                for base in order:
+                    if budget <= 0:
+                        break
+                    candidate = f"{base}/{fname}"
+                    try:
+                        resp = client.head(candidate)
+                    except Exception:
+                        budget -= 1
+                        continue
+                    budget -= 1
+                    if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
+                        verified[src] = candidate
+                        working_base = base
+                        break
+    except Exception:
+        pass
+
+    return verified
+
+
+def rewrite_image_urls_in_markdown(markdown: str, url_map: dict[str, str]) -> str:
+    """Replace local image paths with public URLs in markdown text."""
+    import re as _re
+
+    for local, public in url_map.items():
+        markdown = markdown.replace(local, public)
+    return markdown
