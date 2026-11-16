@@ -1,0 +1,173 @@
+"""FulltextPolishingEngine: chapter-level free rewrite with post-hoc
+validation. Each batch (H1/H2 boundary + token budget) goes to the model
+in ONE call; the guard validates structure afterwards. Failures retry
+once with feedback, then fall back to the per-node engine — never worse
+than segment mode. Manually-edited batches are skipped whole."""
+
+import logging
+
+from tech_article_translator.models import (
+    ArticleAnalysis,
+    ChunkStatus,
+    NodeTranslationStatus,
+    ParsedDocument,
+)
+from tech_article_translator.polishing.fulltext_batcher import (
+    build_batches,
+    build_batch_input,
+    graft_batch_output,
+)
+from tech_article_translator.polishing.fulltext_guard import FulltextGuard
+from tech_article_translator.polishing.polishing_engine import (
+    PolishingEngine,
+    PolishChunkOutcome,
+    PolishResult,
+)
+from tech_article_translator.polishing.polishing_prompt import (
+    PolishContext,
+    PolishingPromptManager,
+)
+from tech_article_translator.providers.base import BaseLLMProvider
+from tech_article_translator.providers.tokens import TokenEstimator
+from tech_article_translator.translation.inline_protector import InlineProtector
+from tech_article_translator.translation.terminology_manager import TerminologyManager
+
+logger = logging.getLogger("tech_article_translator.polishing.fulltext")
+
+
+class FulltextPolishingEngine:
+    def __init__(
+        self,
+        provider: BaseLLMProvider,
+        terminology: TerminologyManager,
+        level: str = "deep",
+        max_batch_tokens: int = 4000,
+        retries: int = 1,
+    ) -> None:
+        self.provider = provider
+        self.terminology = terminology
+        self.level = level
+        self.max_batch_tokens = max_batch_tokens
+        self.retries = retries
+        self.estimator = TokenEstimator()
+        self.protector = InlineProtector()
+        self.prompt_manager = PolishingPromptManager()
+        self.guard = FulltextGuard()
+
+    async def polish_document(
+        self,
+        doc: ParsedDocument,
+        analysis: ArticleAnalysis | None,
+        on_chunk_done=None,
+    ) -> PolishResult:
+        result = PolishResult()
+        if analysis is None:
+            analysis = ArticleAnalysis(article_title="", summary="")
+
+        batches = build_batches(
+            doc.top_level_nodes, self.estimator, self.max_batch_tokens
+        )
+        for batch in batches:
+            await self._polish_batch(doc, batch, analysis, on_chunk_done, result)
+        return result
+
+    async def _polish_batch(self, doc, batch, analysis, on_chunk_done, result) -> None:
+        batch_input = build_batch_input(batch, self.protector)
+        for node in batch_input.skipped_nodes:
+            node.translation_status = NodeTranslationStatus.SKIPPED
+        if not batch_input.live_nodes:
+            return
+
+        if all(
+            n.translated_content is not None for n in batch_input.live_nodes
+        ):
+            return  # resume: 该批已完成
+
+        if any(n.is_manually_edited for n in batch_input.live_nodes):
+            # 人工定稿批整体跳过:不发 outcome(manager guard_only 谓词
+            # 不认此 issue),进度靠节点 SKIPPED 状态推进
+            for node in batch_input.live_nodes:
+                node.translation_status = NodeTranslationStatus.SKIPPED
+            logger.info(
+                "batch skipped: contains manually edited node %s",
+                batch_input.live_nodes[0].node_id,
+            )
+            return
+
+        context = PolishContext(
+            article_summary=analysis.summary,
+            terminology=self.terminology.select_for_text(batch_input.text),
+        )
+        system, user = self.prompt_manager.build_fulltext_prompt(
+            batch_input.text, context, self.level
+        )
+
+        polished_raw = None
+        restored = None
+        last_issues: list[str] = []
+        for attempt in range(self.retries + 1):
+            raw = await self._complete(system, user)
+            raw = raw.strip()
+            restoration = self.protector.restore(raw, batch_input.inline_placeholders)
+            guard_result = self.guard.validate(batch_input.text, raw)
+            if restoration.ok and guard_result.passed:
+                polished_raw = raw
+                restored = restoration
+                break
+            last_issues = [f"inline_restore:{','.join(restoration.missing)}"] if not restoration.ok else []
+            last_issues += [f"guard:{v.check}:{v.detail}" for v in guard_result.violations]
+            logger.info(
+                "fulltext batch rejected (attempt %d): %s", attempt + 1, last_issues
+            )
+            user = (
+                user
+                + "\n\n【上次输出未通过校验,问题如下】\n- "
+                + "\n- ".join(last_issues)
+                + "\n请严格按规则重新输出完整章节。"
+            )
+
+        if polished_raw is None:
+            await self._fallback_per_node(
+                doc, batch_input, analysis, on_chunk_done, result, last_issues
+            )
+            return
+
+        try:
+            updates = graft_batch_output(batch, batch_input, restored.text)
+        except ValueError as error:
+            logger.warning("graft failed: %s", error)
+            await self._fallback_per_node(
+                doc, batch_input, analysis, on_chunk_done, result, [str(error)]
+            )
+            return
+
+        for update in updates:
+            node = doc.node_by_id(update.node_id)
+            node.translated_content = update.content
+            node.translation_status = NodeTranslationStatus.COMPLETED
+        for node in batch_input.live_nodes:
+            outcome = PolishChunkOutcome(node.node_id, ChunkStatus.COMPLETED)
+            result.outcomes.append(outcome)
+            result.polished_nodes += 1
+            if on_chunk_done:
+                awaitable = on_chunk_done(node, outcome)
+                if hasattr(awaitable, "__await__"):
+                    await awaitable
+
+    async def _complete(self, system: str, user: str) -> str:
+        return await self.provider.complete(system, user, json_mode=False)
+
+    async def _fallback_per_node(
+        self, doc, batch_input, analysis, on_chunk_done, result, issues
+    ) -> None:
+        logger.info("falling back to per-node polish (%s)", issues)
+        fallback = PolishingEngine(
+            provider=self.provider, terminology=self.terminology, level=self.level
+        )
+        fallback_result = await fallback.polish_nodes(
+            batch_input.live_nodes, doc, analysis, on_chunk_done
+        )
+        result.outcomes.extend(fallback_result.outcomes)
+        result.polished_nodes += fallback_result.polished_nodes
+        result.failed_nodes += fallback_result.failed_nodes
+        result.guard_rejections += fallback_result.guard_rejections

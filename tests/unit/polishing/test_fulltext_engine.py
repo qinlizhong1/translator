@@ -1,0 +1,177 @@
+"""FulltextPolishingEngine: batching orchestration, retry, fallback."""
+
+from tech_article_translator.models import (
+    ArticleAnalysis,
+    NodeTranslationStatus,
+)
+from tech_article_translator.parsers import MarkdownParser
+from tech_article_translator.providers.mock_provider import MockProvider
+from tech_article_translator.polishing.fulltext_engine import (
+    FulltextPolishingEngine,
+)
+from tech_article_translator.translation.terminology_manager import TerminologyManager
+
+FULLTEXT_MARKER = "【待润色章节全文】\n"
+NODE_MARKER = "【待润色段落】\n"
+ECHO = "ECHO"
+
+
+def _extract_after(user: str, marker: str) -> str:
+    idx = user.find(marker)
+    assert idx >= 0, f"marker {marker!r} not in prompt"
+    text = user[idx + len(marker):]
+    end = text.find("请直接输出")
+    if end > 0:
+        text = text[:end]
+    return text.strip()
+
+
+class HybridProvider(MockProvider):
+    """Fulltext calls consume a scripted queue ('ECHO' = echo the section);
+    per-node fallback calls echo the segment like PassThroughMock."""
+
+    def __init__(self, fulltext_outputs):
+        super().__init__()
+        self.fulltext_outputs = list(fulltext_outputs)
+        self.fulltext_calls = 0
+        self.node_calls = 0
+
+    async def complete(self, system, user, *, json_mode=True):
+        if FULLTEXT_MARKER in user:
+            self.fulltext_calls += 1
+            scripted = self.fulltext_outputs.pop(0)
+            if scripted == ECHO:
+                return _extract_after(user, FULLTEXT_MARKER)
+            return scripted
+        self.node_calls += 1
+        return _extract_after(user, NODE_MARKER)
+
+
+def make_engine(provider) -> FulltextPolishingEngine:
+    return FulltextPolishingEngine(
+        provider=provider,
+        terminology=TerminologyManager(),
+        level="deep",
+    )
+
+
+def make_analysis() -> ArticleAnalysis:
+    return ArticleAnalysis(article_title="测试", summary="测试摘要。")
+
+
+MERGE_DOC = "# 中文标题甲\n\n第一段的完整内容在此。\n\n第二段的完整内容在此。\n"
+MERGED_OUTPUT = "# 中文标题甲\n\n第一段与第二段合并后的完整内容。\n"
+
+
+class TestFulltextEngine:
+    async def test_successful_rewrite_grafts_nodes(self):
+        provider = HybridProvider([MERGED_OUTPUT])
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(MERGE_DOC)
+
+        done = []
+        result = await engine.polish_document(
+            doc, make_analysis(), on_chunk_done=lambda n, o: done.append(n.node_id)
+        )
+
+        assert provider.fulltext_calls == 1
+        paras = [
+            n for n in doc.top_level_nodes if n.node_type.value == "paragraph"
+        ]
+        heading = [
+            n for n in doc.top_level_nodes if n.node_type.value == "heading"
+        ][0]
+        assert heading.translated_content == "# 中文标题甲\n"
+        contents = [p.translated_content for p in paras]
+        assert "第一段与第二段合并后的完整内容。\n" in contents
+        assert "" in contents
+        assert all(
+            p.translation_status == NodeTranslationStatus.COMPLETED for p in paras
+        )
+        assert result.failed_nodes == 0
+        assert len(done) == 3  # heading + 两个段落(含被吸收者)
+
+    async def test_guard_failure_falls_back_to_per_node(self):
+        bad = "这段输出丢掉了标题和结构,完全不符合要求。"
+        provider = HybridProvider([bad, bad])
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(MERGE_DOC)
+
+        result = await engine.polish_document(doc, make_analysis())
+
+        assert provider.fulltext_calls == 2  # 初次 + 重试
+        assert provider.node_calls == 3  # 回退逐段:heading + 2 段
+        live = [
+            n
+            for n in doc.top_level_nodes
+            if n.node_type.value in ("heading", "paragraph")
+        ]
+        assert all(n.translated_content for n in live)
+        assert result.polished_nodes >= 3
+
+    async def test_retry_succeeds_after_bad_first_response(self):
+        bad = "结构不符的第一次输出。"
+        provider = HybridProvider([bad, ECHO])
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(MERGE_DOC)
+
+        result = await engine.polish_document(doc, make_analysis())
+
+        assert provider.fulltext_calls == 2
+        assert provider.node_calls == 0  # 无回退
+        paras = [
+            n for n in doc.top_level_nodes if n.node_type.value == "paragraph"
+        ]
+        assert all(
+            p.translation_status == NodeTranslationStatus.COMPLETED for p in paras
+        )
+        assert all(p.translated_content for p in paras)
+
+    async def test_manual_edit_batch_skipped(self):
+        provider = HybridProvider([ECHO])
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(MERGE_DOC)
+        manual = [
+            n for n in doc.top_level_nodes if n.node_type.value == "paragraph"
+        ][0]
+        manual.is_manually_edited = True
+        manual.translated_content = "人工定稿内容。\n"
+
+        result = await engine.polish_document(doc, make_analysis())
+
+        assert provider.fulltext_calls == 0
+        assert manual.translated_content == "人工定稿内容。\n"  # 不被覆盖
+        heading = [
+            n for n in doc.top_level_nodes if n.node_type.value == "heading"
+        ][0]
+        assert heading.translated_content is None  # 整批跳过,其余节点也不动
+
+    async def test_resume_skips_completed_batches(self):
+        provider = HybridProvider([ECHO])
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(MERGE_DOC)
+        for node in doc.top_level_nodes:
+            if node.node_type.value in ("heading", "paragraph"):
+                node.translated_content = node.raw
+                node.translation_status = NodeTranslationStatus.COMPLETED
+
+        result = await engine.polish_document(doc, make_analysis())
+
+        assert provider.fulltext_calls == 0
+        assert result.polished_nodes == 0
+
+    async def test_no_heading_article_single_batch(self):
+        provider = HybridProvider([ECHO])
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(
+            "第一段完整内容甲。\n\n第二段完整内容乙。\n\n第三段完整内容丙。\n"
+        )
+
+        result = await engine.polish_document(doc, make_analysis())
+
+        assert provider.fulltext_calls == 1
+        assert result.failed_nodes == 0
+        paras = [
+            n for n in doc.top_level_nodes if n.node_type.value == "paragraph"
+        ]
+        assert all(p.translated_content and p.translated_content.strip() for p in paras)
