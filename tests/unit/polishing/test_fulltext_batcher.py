@@ -1,7 +1,12 @@
 from tech_article_translator.models import NodeType
 from tech_article_translator.parsers import MarkdownParser
-from tech_article_translator.polishing.fulltext_batcher import build_batches
+from tech_article_translator.polishing.fulltext_batcher import (
+    FulltextBatch,
+    build_batches,
+    build_batch_input,
+)
 from tech_article_translator.providers.tokens import TokenEstimator
+from tech_article_translator.translation.inline_protector import InlineProtector
 
 
 def make_nodes(markdown: str):
@@ -51,3 +56,63 @@ class TestBuildBatches:
         batches = build_batches(nodes, TokenEstimator())
         flat = [n for b in batches for n in b.nodes]
         assert flat == nodes
+
+
+class TestBuildBatchInput:
+    def _batch(self, markdown: str) -> FulltextBatch:
+        nodes = MarkdownParser().parse(markdown).top_level_nodes
+        return FulltextBatch(nodes=nodes)
+
+    def test_protected_nodes_replaced_by_block_placeholders(self):
+        batch = self._batch(
+            "## 章\n\n这是段落一的完整内容。\n\n```python\nx = 1\n```\n\n"
+            "- 列表项甲\n\n| a | b |\n|---|---|\n\n![图](a.png)\n"
+        )
+        result = build_batch_input(batch, InlineProtector())
+        lines = [l for l in result.text.splitlines() if l.strip()]
+        assert lines[0] == "## 章"
+        assert lines[1] == "这是段落一的完整内容。"
+        assert lines[2] == "⟦B1⟧"
+        assert lines[3] == "⟦B2⟧"
+        assert lines[4] == "⟦B3⟧"
+        assert "```" not in result.text and "列表项" not in result.text
+
+    def test_live_nodes_kept_verbatim_and_tracked(self):
+        batch = self._batch("## 标题\n\n第一段内容完整保留。\n")
+        result = build_batch_input(batch, InlineProtector())
+        assert "## 标题" in result.text
+        assert "第一段内容完整保留。" in result.text
+        assert [n.node_type for n in result.live_nodes] == [
+            NodeType.HEADING,
+            NodeType.PARAGRAPH,
+        ]
+
+    def test_inline_code_protected_globally(self):
+        batch = self._batch(
+            "调用 `foo()` 函数。\n\n再调用 `bar()` 函数。\n"
+        )
+        result = build_batch_input(batch, InlineProtector())
+        assert "`foo()`" not in result.text and "`bar()`" not in result.text
+        assert "⟦P0⟧" in result.text and "⟦P1⟧" in result.text
+        assert result.inline_placeholders["⟦P0⟧"] == "`foo()`"
+        assert result.inline_placeholders["⟦P1⟧"] == "`bar()`"
+
+    def test_english_and_tiny_fragments_skipped(self):
+        batch = self._batch(
+            "## 中文标题\n\nThis is pure English paragraph.\n\n好的\n\n真正的中文段落。\n"
+        )
+        result = build_batch_input(batch, InlineProtector())
+        assert "pure English paragraph" not in result.text
+        assert "好的" not in result.text
+        assert "真正的中文段落。" in result.text
+        skipped_ids = {n.node_id for n in result.skipped_nodes}
+        english = [
+            n for n in batch.nodes if "pure English" in n.raw
+        ][0]
+        tiny = [n for n in batch.nodes if n.raw.strip() == "好的"][0]
+        assert skipped_ids == {english.node_id, tiny.node_id}
+
+    def test_block_map_roundtrip(self):
+        batch = self._batch("段落。\n\n```python\nx = 1\n```\n")
+        result = build_batch_input(batch, InlineProtector())
+        assert result.block_map["⟦B1⟧"] == "```python\nx = 1\n```\n"
