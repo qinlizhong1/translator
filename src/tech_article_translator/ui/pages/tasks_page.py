@@ -53,6 +53,8 @@ class TasksPage(QWidget):
         self.task_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.task_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.task_table.setSelectionBehavior(QTableWidget.SelectRows)
+        from PySide6.QtWidgets import QAbstractItemView
+        self.task_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.task_table.cellClicked.connect(self._on_task_selected)
         layout.addWidget(self.task_table)
 
@@ -69,11 +71,13 @@ class TasksPage(QWidget):
         self.pause_button = QPushButton("暂停")
         self.resume_button = QPushButton("恢复")
         self.cancel_button = QPushButton("取消")
-        self.delete_button = QPushButton("删除任务")
+        self.delete_button = QPushButton("删除选中")
+        self.delete_all_button = QPushButton("清除已完成")
         actions.addWidget(self.pause_button)
         actions.addWidget(self.resume_button)
         actions.addStretch(1)
         actions.addWidget(self.delete_button)
+        actions.addWidget(self.delete_all_button)
         actions.addWidget(self.cancel_button)
         layout.addLayout(actions)
 
@@ -82,6 +86,7 @@ class TasksPage(QWidget):
         self.resume_button.clicked.connect(self._resume)
         self.cancel_button.clicked.connect(self._cancel)
         self.delete_button.clicked.connect(self._delete_task)
+        self.delete_all_button.clicked.connect(self._delete_completed)
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -225,16 +230,22 @@ class TasksPage(QWidget):
         self.notify.emit("恢复任务:已完成分段将跳过")
 
     def _delete_task(self) -> None:
-        if self.selected_task is None:
-            self.notify.emit("请先在列表中选择要删除的任务")
+        rows = sorted(set(index.row() for index in self.task_table.selectedIndexes()), reverse=True)
+        if not rows:
+            self.notify.emit("请先在列表中选择要删除的任务(可按住 Cmd/Ctrl 多选)")
             return
-        task_id = self.selected_task.id
+
+        task_ids = []
+        for row in rows:
+            item = self.task_table.item(row, 0)
+            if item:
+                task_ids.append(item.text())
 
         from PySide6.QtWidgets import QMessageBox
 
         answer = QMessageBox.question(
             self, "删除任务",
-            f"确认删除任务 {task_id}?\n文章译文和已有导出不受影响。",
+            f"确认删除选中的 {len(task_ids)} 个任务?\n文章译文和已导出文件不受影响。",
         )
         if answer != QMessageBox.Yes:
             return
@@ -244,16 +255,67 @@ class TasksPage(QWidget):
             self.notify.emit("当前服务不支持删除任务")
             return
 
+        def do():
+            async def _delete_all():
+                for tid in task_ids:
+                    await deleter(tid)
+                return len(task_ids)
+            return _delete_all()
+
+        def done(count):
+            self.notify.emit(f"已删除 {count} 个任务")
+            self.refresh_async()
+
         if self.bridge is not None:
-            self.bridge.submit(
-                lambda: deleter(task_id), lambda _: self.refresh_async(), self._on_error
-            )
+            self.bridge.submit(do, done, self._on_error)
         else:
             import asyncio
-
-            asyncio.run(deleter(task_id))
+            asyncio.run(do())
             self.refresh()
-        self.notify.emit(f"已删除任务 {task_id}")
+
+    def _delete_completed(self) -> None:
+        """Delete all completed tasks in one click."""
+        task_ids = []
+        for row in range(self.task_table.rowCount()):
+            status_item = self.task_table.item(row, 2)
+            id_item = self.task_table.item(row, 0)
+            if status_item and id_item and "完成" in status_item.text():
+                task_ids.append(id_item.text())
+
+        if not task_ids:
+            self.notify.emit("没有已完成状态的任务")
+            return
+
+        from PySide6.QtWidgets import QMessageBox
+
+        answer = QMessageBox.question(
+            self, "清除已完成",
+            f"确认删除 {len(task_ids)} 个已完成任务?",
+        )
+        if answer != QMessageBox.Yes:
+            return
+
+        deleter = getattr(self.service, "delete_task", None)
+        if deleter is None:
+            return
+
+        def do():
+            async def _delete_all():
+                for tid in task_ids:
+                    await deleter(tid)
+                return len(task_ids)
+            return _delete_all()
+
+        def done(count):
+            self.notify.emit(f"已清除 {count} 个已完成任务")
+            self.refresh_async()
+
+        if self.bridge is not None:
+            self.bridge.submit(do, done, self._on_error)
+        else:
+            import asyncio
+            asyncio.run(do())
+            self.refresh()
 
     def _cancel(self) -> None:
         task = self.selected_task
