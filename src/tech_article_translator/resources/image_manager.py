@@ -28,21 +28,22 @@ class ImageManager:
     def __init__(self) -> None:
         self._md = MarkdownIt("gfm-like")
 
+    _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
+
     def collect_local_images(self, doc: ParsedDocument) -> list[str]:
-        """All local relative image refs: standalone IMAGE nodes plus images
-        inlined inside any node's raw markdown (token scan, not regex)."""
+        """All local relative image refs: IMAGE nodes + regex scan of raw text.
+
+        Uses regex (not MarkdownIt token scan) because paths with apostrophes
+        or spaces can break the Markdown parser's inline tokenization."""
         urls: list[str] = []
         for node in doc.nodes:
             if node.node_type.value == "image":
                 self._add_if_local(node.meta.get("url", ""), urls)
                 continue
-            if not node.raw.strip():
+            if not node.raw or not node.raw.strip():
                 continue
-            parsed = self._md.parseInline(node.raw) or []
-            children = parsed[0].children if parsed and parsed[0].type == "inline" else []
-            for token in children or []:
-                if token.type == "image":
-                    self._add_if_local(token.attrs.get("src", ""), urls)
+            for match in self._MD_IMAGE_RE.finditer(node.raw):
+                self._add_if_local(match.group(1), urls)
         return urls
 
     def collect_all_image_urls(self, doc) -> list[str]:
@@ -81,7 +82,9 @@ class ImageManager:
         result = ImageCopyResult()
         output_dir.mkdir(parents=True, exist_ok=True)
         url_map = {}
-        for url in self.collect_local_images(doc):
+        all_urls = self.collect_local_images(doc)
+        logger.info("copy_local_images: %d local image refs found from %s", len(all_urls), source_dir)
+        for url in all_urls:
             source_path = (Path(source_dir) / url).resolve()
             if not source_path.exists():
                 logger.warning("local image missing, kept original reference: %s", url)

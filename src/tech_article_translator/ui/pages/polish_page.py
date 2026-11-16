@@ -268,7 +268,7 @@ class PolishPage(QWidget):
                     if getattr(result, "md_path", None):
                         self.notify.emit(f"润色结果已导出:{result.md_path}")
 
-                self.bridge.submit(_export, done, lambda _e: None)
+                self.bridge.submit(_export, done, lambda e: self.notify.emit(f"导出失败:{e}"))
 
         self.bridge.submit(factory, on_done, self._on_error)
         self.navigate.emit("tasks")
