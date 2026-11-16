@@ -68,3 +68,58 @@ class TestPromptBuild:
         manager = PolishingPromptManager()
         _, user = manager.build_polish_prompt("文本", self.make_context(), "standard")
         assert "缓存命中" in user  # from next_paragraph_original
+
+
+class TestFulltextPrompt:
+    def make_context(self, **overrides):
+        defaults = dict(
+            article_summary="关于卷积神经网络的技术文章",
+            terminology=[TerminologyEntry(id="t", source_term="CNN", target_term="卷积神经网络")],
+        )
+        defaults.update(overrides)
+        return PolishContext(**defaults)
+
+    def test_fulltext_prompt_contains_placeholder_and_merge_rules(self):
+        from tech_article_translator.polishing.polishing_prompt import (
+            FULLTEXT_POLISHING_RULES,
+        )
+
+        manager = PolishingPromptManager()
+        system, user = manager.build_fulltext_prompt(
+            "## 标题\n\n正文。", self.make_context(), "deep"
+        )
+        assert system is FULLTEXT_POLISHING_RULES
+        assert "⟦" in system and "原样保留" in system
+        assert "合并" in system  # 明确授权合并/拆分段落
+        assert "层级" in system  # 标题层级数量不变
+
+    def test_fulltext_prompt_keeps_level_and_terms(self):
+        manager = PolishingPromptManager()
+        _, user = manager.build_fulltext_prompt(
+            "正文。", self.make_context(), "deep"
+        )
+        assert "卷积神经网络" in user  # 术语表
+        assert "深度" in user  # POLISH_LEVELS["deep"] 文案
+
+    def test_old_rules_untouched(self):
+        """POLISHING_RULES 必须与 git HEAD 中的逐字一致(规格保护)。"""
+        import re
+        import subprocess
+        from pathlib import Path
+
+        import tech_article_translator.polishing.polishing_prompt as pm
+
+        def constant_source(text: str, name: str) -> str:
+            match = re.search(rf'{name} = """(.*?)"""', text, re.DOTALL)
+            assert match, f"{name} not found"
+            return match.group(1)
+
+        repo_root = Path(pm.__file__).resolve().parents[3]
+        head = subprocess.run(
+            ["git", "show", "HEAD:src/tech_article_translator/polishing/polishing_prompt.py"],
+            capture_output=True,
+            text=True,
+            cwd=repo_root,
+        ).stdout
+        current = Path(pm.__file__).read_text(encoding="utf-8")
+        assert constant_source(current, "POLISHING_RULES") == constant_source(head, "POLISHING_RULES")

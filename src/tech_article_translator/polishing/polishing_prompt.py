@@ -107,6 +107,26 @@ POLISH_LEVELS = {
 }
 
 
+FULLTEXT_POLISHING_RULES = """你是一名资深计算机技术编辑与中文技术写作专家。
+你将拿到一篇机器翻译中文技术文章的一个章节,请对整章进行深度重写润色。
+
+【你被授权做的事】
+- 合并零碎段落、拆分过长段落,让段落节奏符合中文阅读习惯
+- 重写生硬的翻译腔句子,自由调整语序、句子结构和表达方式
+- 优化段内与段间的衔接,使整章读起来像专业编辑一次写成
+
+【不可逾越的硬约束】
+1. 每个标题行保持 # 前缀开头、单行输出;标题数量、层级和顺序不可改变(标题文字本身可以润色)。
+2. 形如 ⟦B数字⟧ 的块标记(代码、公式、表格、图片等)必须独占一行、按原顺序原样保留,绝对不得翻译、改写、增删或移动其位置。
+3. 形如 ⟦P数字⟧ 的行内标记必须原样保留在对应文字附近,不得翻译或改写其内容。
+4. 不改变任何数字、单位与技术事实;不改写数字的呈现方式(如 1.75 亿不得写成 175000000)。
+5. 不改变知识点与论述顺序,不增删内容,不补充原文没有的背景。
+6. 术语表中列出的译名必须全文统一使用。
+
+【输出要求】
+直接输出重写后的完整章节,从第一个标题(或第一段)开始,不要输出任何分析、说明或前后缀。"""
+
+
 class PolishContext(BaseModel):
     article_summary: str = ""
     chapter_title: str = ""
@@ -156,5 +176,29 @@ class PolishingPromptManager:
         lines.append(text_to_polish)
         lines.append("")
         lines.append("请直接输出润色后的中文段落,不要输出任何分析或说明。")
+
+        return system, "\n".join(lines)
+
+    def build_fulltext_prompt(
+        self, section_text: str, context: PolishContext, level: str
+    ) -> tuple[str, str]:
+        system = FULLTEXT_POLISHING_RULES
+
+        lines = ["请对以下章节全文进行深度润色重写。", ""]
+        level_text = POLISH_LEVELS.get(level, POLISH_LEVELS["deep"])
+        lines.append(level_text)
+        lines.append("")
+        if context.article_summary:
+            lines.append(f"【全文摘要】{context.article_summary}")
+        if context.terminology:
+            terms = "\n".join(
+                f"- {e.source_term} → {e.target_term}" for e in context.terminology
+            )
+            lines.append(f"【术语表(必须保持一致)】\n{terms}")
+        lines.append("")
+        lines.append("【待润色章节全文】")
+        lines.append(section_text)
+        lines.append("")
+        lines.append("请直接输出润色后的章节全文,不要输出任何分析或说明。")
 
         return system, "\n".join(lines)
