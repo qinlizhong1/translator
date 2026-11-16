@@ -80,6 +80,17 @@ class PolishingEngine:
         analysis: ArticleAnalysis | None,
         on_chunk_done: Callable | None = None,
     ) -> PolishResult:
+        return await self.polish_nodes(doc.top_level_nodes, doc, analysis, on_chunk_done)
+
+    async def polish_nodes(
+        self,
+        nodes: list,
+        doc: ParsedDocument,
+        analysis: ArticleAnalysis | None,
+        on_chunk_done: Callable | None = None,
+    ) -> PolishResult:
+        """Polish the given node objects in place (subset of the doc's
+        top-level nodes); reused by the fulltext engine as fallback."""
         if analysis is None:
             analysis = ArticleAnalysis(article_title="", summary="")
 
@@ -87,7 +98,10 @@ class PolishingEngine:
         top_nodes = doc.top_level_nodes
         terminology = self.terminology.list_entries()
 
-        for index, node in enumerate(top_nodes):
+        for node in nodes:
+            index = next(
+                (i for i, n in enumerate(top_nodes) if n.node_id == node.node_id), 0
+            )
             if not node.is_translatable or node.is_manually_edited:
                 continue
 

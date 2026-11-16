@@ -126,3 +126,33 @@ class TestPolishDocument:
         code = [n for n in doc.nodes if n.node_type == NodeType.CODE_BLOCK][0]
         assert code.translated_content is None  # 不润色受保护节点
         assert code.raw == "```python\nx = 1\n```\n"
+
+
+class TestPolishNodes:
+    async def test_polish_nodes_targets_subset(self):
+        calls = []
+
+        class CountingPassThrough(PassThroughMock):
+            async def complete(self, system, user, *, json_mode=True):
+                calls.append(user)
+                return await super().complete(system, user)
+
+        engine = make_engine(CountingPassThrough())
+        doc = MarkdownParser().parse(CHINESE_DOC)
+        paragraphs = [
+            n for n in doc.top_level_nodes if n.node_type.value == "paragraph"
+        ]
+        subset = paragraphs[:2]
+
+        result = await engine.polish_nodes(subset, doc, make_analysis())
+
+        assert len(calls) == 2
+        assert result.polished_nodes == 2
+        assert all(n.translated_content for n in subset)
+        untouched = [
+            n
+            for n in doc.top_level_nodes
+            if n not in subset and n.node_type.value == "paragraph"
+        ]
+        assert untouched
+        assert all(n.translated_content is None for n in untouched)
