@@ -49,6 +49,7 @@ class PolishingTaskManager:
         polishing_config: EngineConfig | None = None,
         level: str = "standard",
         context_window: int = 1,
+        mode: str = "fulltext",
     ) -> None:
         self.provider = provider
         self.db = db
@@ -59,6 +60,7 @@ class PolishingTaskManager:
         self.polishing_config = polishing_config or EngineConfig()
         self.level = level
         self.context_window = context_window
+        self.mode = mode
         self.articles = ArticleRepository(db)
         self.nodes = DocumentNodeRepository(db)
         self.tasks = TaskRepository(db)
@@ -99,14 +101,25 @@ class PolishingTaskManager:
         await self.settings.set(f"analysis:{article.id}", _safe_dump(analysis))
         await self._save_task(task, TranslationTaskStatus.TRANSLATING)
 
-        engine = PolishingEngine(
-            provider=self.provider,
-            terminology=self.terminology,
-            chunk_config=self.chunk_config,
-            polishing_config=self.polishing_config,
-            level=self.level,
-            context_window=self.context_window,
-        )
+        if self.mode == "fulltext":
+            from tech_article_translator.polishing.fulltext_engine import (
+                FulltextPolishingEngine,
+            )
+
+            engine = FulltextPolishingEngine(
+                provider=self.provider,
+                terminology=self.terminology,
+                level=self.level,
+            )
+        else:
+            engine = PolishingEngine(
+                provider=self.provider,
+                terminology=self.terminology,
+                chunk_config=self.chunk_config,
+                polishing_config=self.polishing_config,
+                level=self.level,
+                context_window=self.context_window,
+            )
 
         async def on_node_done(node, outcome):
             await self._persist_node(article.id, node, outcome)

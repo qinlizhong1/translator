@@ -602,6 +602,7 @@ def cmd_polish(args) -> int:
                 provider_name=provider_name,
                 model_name=getattr(provider.config, "model", provider_name),
                 level=args.level,
+                mode=args.mode,
             )
 
             def on_progress(node, outcome):
@@ -721,6 +722,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     polish.add_argument("input", help="中文机翻文章路径(.md)")
     polish.add_argument("-o", "--output", default="data/exports/polished", help="输出目录")
     polish.add_argument("--level", default="standard", choices=["light", "standard", "deep"])
+    polish.add_argument(
+        "--mode", default="fulltext", choices=["fulltext", "segment"],
+        help="fulltext=整章自由重写+事后校验(默认);segment=逐段润色",
+    )
     polish.add_argument("--provider", default="deepseek", choices=["openai", "deepseek", "glm", "mock"])
     polish.add_argument("--mock", action="store_true")
     polish.add_argument("--db", default=None)

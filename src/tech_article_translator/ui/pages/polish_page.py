@@ -24,6 +24,8 @@ PROVIDER_ITEMS = {
 
 POLISH_LEVEL_MAP = {"轻度润色": "light", "标准润色": "standard", "深度润色": "deep"}
 
+POLISH_MODE_MAP = {"全文深度润色": "fulltext", "逐段润色": "segment"}
+
 
 class PolishPage(QWidget):
     navigate = Signal(str)
@@ -56,6 +58,15 @@ class PolishPage(QWidget):
         layout.addLayout(source_form)
 
         options = QFormLayout()
+        self.polish_mode_combo = QComboBox()
+        self.polish_mode_combo.addItems(list(POLISH_MODE_MAP))
+        self.polish_mode_combo.setCurrentText("全文深度润色")
+        self.polish_mode_combo.setToolTip(
+            "全文深度润色:整章一次调用自由重写(可合并/拆分段落),"
+            "事后校验结构,失败自动回退逐段;逐段润色:每段独立调用,结构逐段锁定"
+        )
+        options.addRow("润色模式", self.polish_mode_combo)
+
         self.polish_level_combo = QComboBox()
         self.polish_level_combo.addItems(list(POLISH_LEVEL_MAP))
         self.polish_level_combo.setCurrentText("深度润色")
@@ -173,6 +184,7 @@ class PolishPage(QWidget):
 
         provider_name = PROVIDER_ITEMS[self.provider_combo.currentText()]
         level = POLISH_LEVEL_MAP.get(self.polish_level_combo.currentText(), "deep")
+        mode = POLISH_MODE_MAP.get(self.polish_mode_combo.currentText(), "fulltext")
         output_dir = self.output_dir_edit.text().strip()
         context_window = self.context_window.value()
 
@@ -216,6 +228,7 @@ class PolishPage(QWidget):
                     level=level,
                     context_window=context_window,
                     source_url=source_url,
+                    mode=mode,
                 )
                 if isinstance(dup, dict) if "dup" in dir() else False:
                     return dup

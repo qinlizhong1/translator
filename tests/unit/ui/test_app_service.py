@@ -126,3 +126,35 @@ async def test_delete_article_cleans_up(service):
         "SELECT * FROM document_nodes WHERE article_id = ?", (article_id,)
     )
     assert rows == []
+
+
+async def test_start_polishing_fulltext_mode_reaches_engine(service):
+    class ModeCounter(MockProvider):
+        fulltext_calls = 0
+        node_calls = 0
+
+        async def complete(self, system, user, *, json_mode=True):
+            marker = "【待润色章节全文】\n" if "【待润色章节全文】" in user else None
+            if marker:
+                ModeCounter.fulltext_calls += 1
+                idx = user.find(marker)
+                text = user[idx + len(marker):]
+                end = text.find("请直接输出")
+                return text[:end].strip() if end > 0 else text.strip()
+            ModeCounter.node_calls += 1
+            marker = "【待润色段落】\n"
+            idx = user.find(marker)
+            text = user[idx + len(marker):] if idx >= 0 else user
+            end = text.find("请直接输出")
+            return text[:end].strip() if end > 0 else text.strip()
+
+    provider = ModeCounter()
+    result = await service.start_polishing(
+        "# 中文标题\n\n第一段的完整内容甲。\n\n第二段的完整内容乙。\n",
+        "中文标题", None,
+        provider=provider, provider_name="mock", model_name="mock",
+        level="deep",
+    )
+    assert result.failed_nodes == 0
+    assert ModeCounter.fulltext_calls >= 1
+    assert ModeCounter.node_calls == 0

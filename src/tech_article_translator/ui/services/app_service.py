@@ -418,6 +418,7 @@ class AppService:
         level: str = "standard",
         context_window: int = 1,
         source_url: str | None = None,
+        mode: str = "fulltext",
         cancel_event=None,
         progress_callback=None,
     ):
@@ -448,6 +449,7 @@ class AppService:
             polishing_config=EC(),
             level=level,
             context_window=context_window,
+            mode=mode,
         )
         return await manager.start_polish(
             article, doc, cancel_event=cancel_event, progress_callback=progress_callback
