@@ -239,27 +239,29 @@ class PolishPage(QWidget):
                 async def _export():
                     repo = DocumentNodeRepository(self.service.db)
                     doc = await repo.load_document(article_id)
-                    
-                    # 复制本地图片(含 _files/ 路径)到输出目录并改写引用
+                    if doc is None:
+                        return None
+
                     from tech_article_translator.resources.image_manager import ImageManager
                     from pathlib import Path as P
-                    img_mgr = ImageManager()
+
                     article_rec = await self.service.articles.get(article_id)
+                    source_dir = None
                     if article_rec and article_rec.source_path:
-                        img_mgr._source_dir = P(article_rec.source_path).parent
+                        source_dir = P(article_rec.source_path).parent
                     elif self.selected_path:
-                        img_mgr._source_dir = P(self.selected_path).parent
-                    copy_result = img_mgr.copy_local_images(doc, P(output_dir))
-                    
+                        source_dir = P(self.selected_path).parent
+
+                    copy_result = None
+                    if source_dir and source_dir.is_dir():
+                        copy_result = ImageManager().copy_local_images(
+                            doc, source_dir, P(output_dir)
+                        )
+
                     title = translated_title(doc) or article_id
-                    result = MarkdownExporter().export(
+                    return MarkdownExporter().export(
                         doc, P(output_dir), filename=title, relaxed=True
                     )
-                    if copy_result.copied:
-                        # 图片引用改写后重新导出
-                        result = MarkdownExporter().export(
-                            doc, P(output_dir), filename=title, relaxed=True
-                        )
                     return result
 
                 def done(result):
