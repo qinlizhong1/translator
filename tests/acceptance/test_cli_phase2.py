@@ -68,7 +68,8 @@ class TestPersistedTranslate:
         db_path = tmp_path / "img2.sqlite3"
         code, out_dir = run_translate(tmp_path, input_path=article, db_path=db_path)
         assert code == 0
-        assert (out_dir / "images" / "pic.png").read_bytes() == b"pngdata"
+        images = list((out_dir / "images").glob("pic-*.png"))
+        assert images and images[0].read_bytes() == b"pngdata"
 
 
 class TestResume:

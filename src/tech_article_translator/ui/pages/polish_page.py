@@ -239,10 +239,28 @@ class PolishPage(QWidget):
                 async def _export():
                     repo = DocumentNodeRepository(self.service.db)
                     doc = await repo.load_document(article_id)
+                    
+                    # 复制本地图片(含 _files/ 路径)到输出目录并改写引用
+                    from tech_article_translator.resources.image_manager import ImageManager
+                    from pathlib import Path as P
+                    img_mgr = ImageManager()
+                    article_rec = await self.service.articles.get(article_id)
+                    if article_rec and article_rec.source_path:
+                        img_mgr._source_dir = P(article_rec.source_path).parent
+                    elif self.selected_path:
+                        img_mgr._source_dir = P(self.selected_path).parent
+                    copy_result = img_mgr.copy_local_images(doc, P(output_dir))
+                    
                     title = translated_title(doc) or article_id
-                    return MarkdownExporter().export(
-                        doc, Path(output_dir), filename=title, relaxed=True
+                    result = MarkdownExporter().export(
+                        doc, P(output_dir), filename=title, relaxed=True
                     )
+                    if copy_result.copied:
+                        # 图片引用改写后重新导出
+                        result = MarkdownExporter().export(
+                            doc, P(output_dir), filename=title, relaxed=True
+                        )
+                    return result
 
                 def done(result):
                     if getattr(result, "md_path", None):

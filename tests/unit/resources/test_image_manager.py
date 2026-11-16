@@ -29,7 +29,7 @@ class TestCopy:
         path.write_bytes(content)
         return path
 
-    def test_copy_preserves_relative_path(self, tmp_path):
+    def test_copy_uses_clean_filename(self, tmp_path):
         source_dir = tmp_path / "src"
         self._write(source_dir / "images" / "a.png", b"png-bytes-a")
         output_dir = tmp_path / "out"
@@ -37,12 +37,13 @@ class TestCopy:
         doc = make_doc("# T\n\n![a](images/a.png)\n")
         result = ImageManager().copy_local_images(doc, source_dir, output_dir)
 
-        copied_path = output_dir / "images" / "a.png"
-        assert copied_path.read_bytes() == b"png-bytes-a"
-        assert ("images/a.png", copied_path) in result.copied
-        assert result.missing == [] and result.renamed == []
+        images = list((output_dir / "images").glob("a-*.png"))
+        assert images and images[0].read_bytes() == b"png-bytes-a"
+        assert result.missing == []
+        # 文档引用被改写为干净路径(无空格)
+        assert "images/a-" in doc.nodes[1].raw and ".png" in doc.nodes[1].raw
 
-    def test_same_name_different_content_renames(self, tmp_path):
+    def test_same_name_different_content_copies_with_hash(self, tmp_path):
         source_dir = tmp_path / "src"
         self._write(source_dir / "images" / "a.png", b"new-content")
         output_dir = tmp_path / "out"
@@ -51,12 +52,10 @@ class TestCopy:
         doc = make_doc("# T\n\n![a](images/a.png)\n")
         result = ImageManager().copy_local_images(doc, source_dir, output_dir)
 
-        assert result.renamed
-        # original untouched, renamed copy has new content
-        assert (output_dir / "images" / "a.png").read_bytes() == b"old-content"
-        renamed_path = Path(result.renamed[0])
-        assert renamed_path.name != "a.png"
-        assert renamed_path.read_bytes() == b"new-content"
+        assert len(result.copied) == 1
+        copied = result.copied[0][1]
+        assert copied.name.startswith("a-") and copied.name.endswith(".png")
+        assert copied.read_bytes() == b"new-content"
 
     def test_same_name_same_content_skipped_silently(self, tmp_path):
         source_dir = tmp_path / "src"
@@ -75,10 +74,11 @@ class TestCopy:
         assert result.missing == ["images/ghost.png"]
         assert result.copied == []
 
-    def test_output_dir_created(self, tmp_path):
+    def test_output_images_dir_created(self, tmp_path):
         source_dir = tmp_path / "src"
         self._write(source_dir / "x.png", b"x")
         doc = make_doc("# T\n\n![x](x.png)\n")
         output_dir = tmp_path / "fresh" / "out"
         ImageManager().copy_local_images(doc, source_dir, output_dir)
-        assert (output_dir / "x.png").exists()
+        images = list((output_dir / "images").glob("x-*.png"))
+        assert images

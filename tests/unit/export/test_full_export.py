@@ -86,7 +86,7 @@ class TestExportFull:
         )
         assert result.md_path is not None
         assert list(out_dir.glob("*.md")) != []
-        assert (out_dir / "images" / "pic.png").exists()
+        assert list((out_dir / "images").glob("pic-*.png"))
         glossary = (out_dir / "translation-glossary.md").read_text(encoding="utf-8")
         assert "| Cache Line | 缓存行 |" in glossary
         report = json.loads((out_dir / "translation-report.json").read_text(encoding="utf-8"))

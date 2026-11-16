@@ -80,21 +80,47 @@ class ImageManager:
     ) -> ImageCopyResult:
         result = ImageCopyResult()
         output_dir.mkdir(parents=True, exist_ok=True)
+        url_map = {}
         for url in self.collect_local_images(doc):
             source_path = (Path(source_dir) / url).resolve()
             if not source_path.exists():
                 logger.warning("local image missing, kept original reference: %s", url)
                 result.missing.append(url)
                 continue
-            target_path = Path(output_dir) / url
+            # 清理目标文件名(去空格/中文,加短哈希防重名,路径在 Markdown 中不被空格截断)
+            import re as _re
+            import hashlib as _hashlib
+            
+            url_norm = url.replace("\\", "/")
+            stem = re.sub(r"[^A-Za-z0-9_-]", "", Path(url_norm).stem)[:40] or "img"
+            suffix = Path(url_norm).suffix or ".png"
+            stem = _re.sub(r"[^A-Za-z0-9_-]", "", Path(url_norm).stem)[:40] or "img"
+            suffix = Path(url_norm).suffix or ".png"
+            digest = _hashlib.sha256(url.encode()).hexdigest()[:6]
+            clean_name = f"{stem}-{digest}{suffix}"
+            target_path = Path(output_dir) / "images" / clean_name
             target_path.parent.mkdir(parents=True, exist_ok=True)
-            if target_path.exists():
-                if self._same_content(source_path, target_path):
-                    continue
-                target_path = self._next_available(target_path)
-                result.renamed.append(str(target_path))
-            target_path.write_bytes(source_path.read_bytes())
+            if not target_path.exists() or source_path.read_bytes() != target_path.read_bytes():
+                target_path.write_bytes(source_path.read_bytes())
             result.copied.append((url, target_path))
+            url_map[url] = f"images/{clean_name}"
+
+        # rewrite doc references to clean paths (no spaces → Markdown-safe)
+        if url_map:
+            pattern = re.compile(
+                "(" + "|".join(re.escape(u) for u in url_map) + ")"
+            )
+            for node in doc.nodes:
+                new_raw = pattern.sub(lambda m: url_map[m.group(0)], node.raw)
+                if new_raw != node.raw:
+                    node.raw = new_raw
+                    pass
+                if node.translated_content:
+                    new_tc = pattern.sub(
+                        lambda m: url_map[m.group(0)], node.translated_content
+                    )
+                    if new_tc != node.translated_content:
+                        node.translated_content = new_tc
         return result
 
     @staticmethod
@@ -178,7 +204,7 @@ class ImageManager:
                     node.translated_content = pattern.sub(
                         lambda m: downloaded[m.group(0)], node.translated_content
                     ) if node.translated_content else node.translated_content
-                    result.rewritten += 1
+                    pass
         return result
 
 
