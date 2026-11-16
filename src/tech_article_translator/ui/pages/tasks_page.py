@@ -116,12 +116,21 @@ class TasksPage(QWidget):
     def _render(self, tasks) -> None:
         selected_id = self.selected_task.id if self.selected_task is not None else None
         scroll_pos = self.task_table.verticalScrollBar().value()
+        # 保存多选状态(周期刷新不丢选中)
+        prev_selected_ids = set()
+        for index in self.task_table.selectedIndexes():
+            item = self.task_table.item(index.row(), 0)
+            if item:
+                prev_selected_ids.add(item.text())
+
         self.task_table.setRowCount(0)
+        row_id_map = {}
         for item in tasks:
             task, title = (item if isinstance(item, tuple) else (item, item.article_id))
             row = self.task_table.rowCount()
             self.task_table.insertRow(row)
             self.task_table.setItem(row, 0, QTableWidgetItem(task.id))
+            row_id_map[task.id] = row
             is_polish = getattr(task, "task_type", "translation") == "polishing"
             prefix = "[润色] " if is_polish else ""
             self.task_table.setItem(row, 1, QTableWidgetItem(prefix + title))
@@ -131,6 +140,14 @@ class TasksPage(QWidget):
                 QTableWidgetItem(labels.get(task.status.value, task.status.value)),
             )
             self.task_table.setItem(row, 3, QTableWidgetItem(f"{task.progress:.0%}"))
+
+        # 恢复多选
+        if prev_selected_ids:
+            self.task_table.blockSignals(True)
+            for tid in prev_selected_ids:
+                if tid in row_id_map:
+                    self.task_table.item(row_id_map[tid], 0).setSelected(True)
+            self.task_table.blockSignals(False)
 
         if not tasks:
             return
@@ -250,28 +267,26 @@ class TasksPage(QWidget):
         if answer != QMessageBox.Yes:
             return
 
-        deleter = getattr(self.service, "delete_task", None)
-        if deleter is None:
-            self.notify.emit("当前服务不支持删除任务")
-            return
-
-        def do():
-            async def _delete_all():
-                for tid in task_ids:
-                    await deleter(tid)
-                return len(task_ids)
-            return _delete_all()
+        async def _delete_selected():
+            for tid in task_ids:
+                await self.service.db.execute(
+                    "DELETE FROM translation_tasks WHERE id = ?", (tid,)
+                )
+            return len(task_ids)
 
         def done(count):
             self.notify.emit(f"已删除 {count} 个任务")
             self.refresh_async()
 
         if self.bridge is not None:
-            self.bridge.submit(do, done, self._on_error)
+            self.bridge.submit(_delete_selected, done, self._error_del)
         else:
             import asyncio
-            asyncio.run(do())
+            asyncio.run(_delete_selected())
             self.refresh()
+
+    def _error_del(self, e):
+        self.notify.emit(f"删除失败:{e}")
 
     def _delete_completed(self) -> None:
         """Delete all completed tasks in one click."""
@@ -279,7 +294,8 @@ class TasksPage(QWidget):
         for row in range(self.task_table.rowCount()):
             status_item = self.task_table.item(row, 2)
             id_item = self.task_table.item(row, 0)
-            if status_item and id_item and "完成" in status_item.text():
+            status_text = status_item.text() if status_item else ""
+            if id_item and ("完成" in status_text and "暂停" not in status_text):
                 task_ids.append(id_item.text())
 
         if not task_ids:
@@ -291,30 +307,28 @@ class TasksPage(QWidget):
         answer = QMessageBox.question(
             self, "清除已完成",
             f"确认删除 {len(task_ids)} 个已完成任务?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
         )
-        if answer != QMessageBox.Yes:
+        if answer != QMessageBox.StandardButton.Yes:
             return
 
-        deleter = getattr(self.service, "delete_task", None)
-        if deleter is None:
-            return
-
-        def do():
-            async def _delete_all():
-                for tid in task_ids:
-                    await deleter(tid)
-                return len(task_ids)
-            return _delete_all()
+        async def _delete_all():
+            for tid in task_ids:
+                await self.service.db.execute(
+                    "DELETE FROM translation_tasks WHERE id = ?", (tid,)
+                )
+            return len(task_ids)
 
         def done(count):
             self.notify.emit(f"已清除 {count} 个已完成任务")
             self.refresh_async()
 
         if self.bridge is not None:
-            self.bridge.submit(do, done, self._on_error)
+            self.bridge.submit(_delete_all, done, self._on_error)
         else:
             import asyncio
-            asyncio.run(do())
+            asyncio.run(_delete_all())
             self.refresh()
 
     def _cancel(self) -> None:
