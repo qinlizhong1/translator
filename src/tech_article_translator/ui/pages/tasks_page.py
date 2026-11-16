@@ -297,41 +297,41 @@ class TasksPage(QWidget):
         self.refresh_async()
 
     def _delete_completed(self) -> None:
-        """Delete all completed tasks in one click (direct SQL, no bridge)."""
-        task_ids = []
-        for row in range(self.task_table.rowCount()):
-            status_item = self.task_table.item(row, 2)
-            id_item = self.task_table.item(row, 0)
-            status_text = status_item.text() if status_item else ""
-            if id_item and ("完成" in status_text and "暂停" not in status_text):
-                task_ids.append(id_item.text())
+        """Delete ALL completed tasks from the database, not just visible ones."""
+        import sqlite3 as _sqlite3
+        from PySide6.QtWidgets import QMessageBox
 
-        if not task_ids:
+        try:
+            conn = _sqlite3.connect(self.service.db.db_path)
+            count = conn.execute(
+                "SELECT COUNT(*) FROM translation_tasks WHERE status = 'completed'"
+            ).fetchone()[0]
+        except Exception:
+            conn.close()
+            return
+
+        if count == 0:
+            conn.close()
             self.notify.emit("没有已完成状态的任务")
             return
 
-        from PySide6.QtWidgets import QMessageBox
-
         answer = QMessageBox.question(
             self, "清除已完成",
-            f"确认删除 {len(task_ids)} 个已完成任务?",
+            f"确认删除数据库中全部 {count} 个已完成任务?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.Yes,
         )
         if answer != QMessageBox.StandardButton.Yes:
+            conn.close()
             return
 
-        # 直接用 sqlite3 同步删,不走 bridge(避免异步线程问题)
-        import sqlite3 as _sqlite3
-
         try:
-            conn = _sqlite3.connect(self.service.db.db_path)
-            for tid in task_ids:
-                conn.execute("DELETE FROM translation_tasks WHERE id = ?", (tid,))
+            conn.execute("DELETE FROM translation_tasks WHERE status = 'completed'")
             conn.commit()
             conn.close()
-            self.notify.emit(f"已清除 {len(task_ids)} 个已完成任务")
+            self.notify.emit(f"已清除 {count} 个已完成任务")
         except Exception as e:
+            conn.close()
             self.notify.emit(f"清除失败:{e}")
         self.refresh_async()
 
