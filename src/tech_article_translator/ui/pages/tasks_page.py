@@ -141,13 +141,29 @@ class TasksPage(QWidget):
             )
             self.task_table.setItem(row, 3, QTableWidgetItem(f"{task.progress:.0%}"))
 
-        # 恢复多选
-        if prev_selected_ids:
+        # 恢复多选(selection model 确保行选中);只在 ≥2 个选中时才走多选路径
+        if len(prev_selected_ids) > 1:
+            from PySide6.QtCore import QItemSelectionModel
+
             self.task_table.blockSignals(True)
+            model = self.task_table.model()
+            sel_model = self.task_table.selectionModel()
+            sel_model.clearSelection()
+            last_row = 0
             for tid in prev_selected_ids:
                 if tid in row_id_map:
-                    self.task_table.item(row_id_map[tid], 0).setSelected(True)
+                    row = row_id_map[tid]
+                    last_row = row
+                    for col in range(self.task_table.columnCount()):
+                        index = model.index(row, col)
+                        sel_model.select(index, QItemSelectionModel.Select)
+            # 设 current 但不清选中
+            sel_model.setCurrentIndex(
+                model.index(last_row, 0), QItemSelectionModel.NoUpdate
+            )
             self.task_table.blockSignals(False)
+            self.task_table.verticalScrollBar().setValue(scroll_pos)
+            return
 
         if not tasks:
             return
@@ -267,29 +283,21 @@ class TasksPage(QWidget):
         if answer != QMessageBox.Yes:
             return
 
-        async def _delete_selected():
+        import sqlite3 as _sqlite3
+
+        try:
+            conn = _sqlite3.connect(self.service.db.db_path)
             for tid in task_ids:
-                await self.service.db.execute(
-                    "DELETE FROM translation_tasks WHERE id = ?", (tid,)
-                )
-            return len(task_ids)
-
-        def done(count):
-            self.notify.emit(f"已删除 {count} 个任务")
-            self.refresh_async()
-
-        if self.bridge is not None:
-            self.bridge.submit(_delete_selected, done, self._error_del)
-        else:
-            import asyncio
-            asyncio.run(_delete_selected())
-            self.refresh()
-
-    def _error_del(self, e):
-        self.notify.emit(f"删除失败:{e}")
+                conn.execute("DELETE FROM translation_tasks WHERE id = ?", (tid,))
+            conn.commit()
+            conn.close()
+            self.notify.emit(f"已删除 {len(task_ids)} 个任务")
+        except Exception as e:
+            self.notify.emit(f"删除失败:{e}")
+        self.refresh_async()
 
     def _delete_completed(self) -> None:
-        """Delete all completed tasks in one click."""
+        """Delete all completed tasks in one click (direct SQL, no bridge)."""
         task_ids = []
         for row in range(self.task_table.rowCount()):
             status_item = self.task_table.item(row, 2)
@@ -313,23 +321,19 @@ class TasksPage(QWidget):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        async def _delete_all():
+        # 直接用 sqlite3 同步删,不走 bridge(避免异步线程问题)
+        import sqlite3 as _sqlite3
+
+        try:
+            conn = _sqlite3.connect(self.service.db.db_path)
             for tid in task_ids:
-                await self.service.db.execute(
-                    "DELETE FROM translation_tasks WHERE id = ?", (tid,)
-                )
-            return len(task_ids)
-
-        def done(count):
-            self.notify.emit(f"已清除 {count} 个已完成任务")
-            self.refresh_async()
-
-        if self.bridge is not None:
-            self.bridge.submit(_delete_all, done, self._on_error)
-        else:
-            import asyncio
-            asyncio.run(_delete_all())
-            self.refresh()
+                conn.execute("DELETE FROM translation_tasks WHERE id = ?", (tid,))
+            conn.commit()
+            conn.close()
+            self.notify.emit(f"已清除 {len(task_ids)} 个已完成任务")
+        except Exception as e:
+            self.notify.emit(f"清除失败:{e}")
+        self.refresh_async()
 
     def _cancel(self) -> None:
         task = self.selected_task
