@@ -175,3 +175,23 @@ class TestFulltextEngine:
             n for n in doc.top_level_nodes if n.node_type.value == "paragraph"
         ]
         assert all(p.translated_content and p.translated_content.strip() for p in paras)
+
+    async def test_block_placeholders_do_not_trigger_fallback(self):
+        # ⟦Bn⟧ 块锚点曾被 InlineProtector.restore 误报为 altered 行内占位符
+        provider = HybridProvider([ECHO])
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(
+            "# 标题甲\n\n完整段落内容在这里。\n\n```python\nx = 1\n```\n\n另一段完整内容。\n"
+        )
+
+        result = await engine.polish_document(doc, make_analysis())
+
+        assert provider.fulltext_calls == 1
+        assert provider.node_calls == 0
+        assert result.failed_nodes == 0
+        code = [n for n in doc.nodes if n.node_type.value == "code_block"][0]
+        assert code.translated_content is None
+        paras = [
+            n for n in doc.top_level_nodes if n.node_type.value == "paragraph"
+        ]
+        assert all(p.translated_content and p.translated_content.strip() for p in paras)

@@ -27,6 +27,8 @@ uv run python -m tech_article_translator check a.md         # 质量检查(退�
 
 **分层**:`core → models → parsers → translation → providers/tasks/storage/export → ui`。翻译代码不得 import 具体 Provider(用 `providers/factory.build_provider(name)`);UI 页面只经 `ui/services/app_service.py` 门面 + `ui/workers/async_bridge.py`。
 
+**润色双模式**:逐段(`polishing_engine.py`,每节点独立调用,1:1 结构锁定)与全文深度(`fulltext_engine.py` + `fulltext_batcher.py` + `fulltext_guard.py`,H1/H2 边界+token 预算切批,整批一次调用自由重写;受保护节点换 `⟦Bn⟧` 块占位符字节透传,行内敏感元素走 InlineProtector 全局重编号;**事后校验**占位符/标题层级序列/章级长度比 0.5–2.0/数字单位,失败带反馈重试一次、再失败回退逐段;difflib 相似度嫁接回节点——节点数恒定,被合并段落 `translated_content=""`,续传判定/持久化/导出 integrity 均以 `is not None` 区分空串与未译)。含 `is_manually_edited` 活节点的批整体跳过。
+
 **线程/事件循环不变量(违者死锁)**:aiosqlite 连接绑定创建它的事件循环。桌面端所有异步操作走 AsyncBridge 的**单一后台事件循环**(QThread),Qt 信号回 UI 线程;绝不可对同一个 Database 混用 `asyncio.run(...)` 与 bridge 调用。CLI 各命令内部只用一个 `asyncio.run`。
 
 **持久化**:`storage/` 仓储模式;`document_nodes`/`translation_chunks` 主键是 **(article_id, id)** —— node_id(n0001)只在文章内唯一,任何按 id 的 UPDATE 都必须带 article_id(v002 迁移的教训)。迁移走 `PRAGMA user_version`(`storage/migrations/vNNN_*.py`)。`tasks/task_manager.py` 经引擎 `on_chunk_done` 回调**逐 chunk 即时落盘**,任务计数每次以 SQL SUM 从库重算(跨续传才正确);恢复用 `tasks/checkpoint_manager.py`(孤儿 PROCESSING 重置、source_hash 不符强制重跑)。

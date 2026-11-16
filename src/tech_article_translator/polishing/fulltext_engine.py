@@ -108,7 +108,7 @@ class FulltextPolishingEngine:
         for attempt in range(self.retries + 1):
             raw = await self._complete(system, user)
             raw = raw.strip()
-            restoration = self.protector.restore(raw, batch_input.inline_placeholders)
+            restoration = self._restore_with_block_masks(raw, batch_input)
             guard_result = self.guard.validate(batch_input.text, raw)
             if restoration.ok and guard_result.passed:
                 polished_raw = raw
@@ -156,6 +156,30 @@ class FulltextPolishingEngine:
 
     async def _complete(self, system: str, user: str) -> str:
         return await self.provider.complete(system, user, json_mode=False)
+
+    def _restore_with_block_masks(self, raw: str, batch_input):
+        """InlineProtector.restore 会把任何 ⟦..⟧ 视为行内占位符(包括合法的
+        ⟦Bn⟧ 块锚点,误报 altered)。先用 ⟪..⟫ 掩码块占位符再还原。"""
+        masks: dict[str, str] = {}
+        masked = raw
+        for index, token in enumerate(batch_input.block_map):
+            mask = f"⟪B{index}⟫"
+            masks[mask] = token
+            masked = masked.replace(token, mask)
+        restoration = self.protector.restore(masked, batch_input.inline_placeholders)
+        text = restoration.text
+        for mask, token in masks.items():
+            text = text.replace(mask, token)
+        from tech_article_translator.translation.inline_protector import (
+            RestorationResult,
+        )
+
+        return RestorationResult(
+            text=text,
+            missing=restoration.missing,
+            altered=restoration.altered,
+            ok=restoration.ok,
+        )
 
     async def _fallback_per_node(
         self, doc, batch_input, analysis, on_chunk_done, result, issues

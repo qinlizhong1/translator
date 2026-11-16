@@ -192,7 +192,9 @@ class PolishingTaskManager:
         )
 
     async def _persist_node(self, article_id: str, node, outcome) -> None:
-        if outcome.status.value == "completed" and node.translated_content:
+        # is not None:全文润色合并段落的合法空串(被吸收)也必须落库,
+        # 否则续传会把该批视为未完成而重复调用
+        if outcome.status.value == "completed" and node.translated_content is not None:
             await self.nodes.update_many_translation(
                 article_id,
                 [{
