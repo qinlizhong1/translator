@@ -352,7 +352,12 @@ class AppService:
         )
         if export_result.md_path is not None and article is not None and article.source_path:
             source_dir = Path(article.source_path).parent
-            ImageManager().copy_local_images(doc, source_dir, Path(out_dir))
+            copy_result = ImageManager().copy_local_images(doc, source_dir, Path(out_dir))
+            # 图片引用被改写后,重新生成 markdown 文件
+            if copy_result.copied:
+                from tech_article_translator.translation.reassembler import reassemble
+
+                export_result.md_path.write_text(reassemble(doc), encoding="utf-8")
         if export_result.md_path is not None:
             await self.settings.set(f"export:{article_id}", str(out_dir))
             mode = await self.settings.get("image_mode", "keep")
