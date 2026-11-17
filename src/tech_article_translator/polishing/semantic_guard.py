@@ -12,8 +12,9 @@ from collections import Counter
 from tech_article_translator.models import TerminologyEntry
 
 _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+# 单位字母必须紧跟数字才算单位;否则英文冠词 "a" 会被按安培误计数
 _UNIT_RE = re.compile(
-    r"\b(ms|s|ns|μs|us|GB|MB|KB|TB|GHz|MHz|Hz|KB/s|MB/s|GB/s|%|W|V|A|nm|μm)\b",
+    r"\d\s*(ms|s|ns|μs|us|GB|MB|KB|TB|GHz|MHz|Hz|KB/s|MB/s|GB/s|%|W|V|A|nm|μm)\b",
     re.IGNORECASE,
 )
 _NEGATION_WORDS = {"不", "无", "没有", "非", "未", "别", "勿", "防止", "避免", "不能", "不会"}
@@ -78,18 +79,58 @@ class SemanticGuardL1:
         _URL_RE = _re.compile(r"https?://\S+")
         orig_clean = _URL_RE.sub("", original)
         pol_clean = _URL_RE.sub("", polished)
-        orig_nums = Counter(_NUMBER_RE.findall(orig_clean))
-        pol_nums = Counter(_NUMBER_RE.findall(pol_clean))
-        if orig_nums != pol_nums:
-            missing = orig_nums - pol_nums
-            added = pol_nums - orig_nums
-            detail = f"数字集合不一致:原文 {dict(orig_nums)},润色后 {dict(pol_nums)}"
+
+        def hard_soft(text: str) -> tuple[Counter, Counter]:
+            hard: Counter = Counter()
+            soft: Counter = Counter()
+            for match in _NUMBER_RE.finditer(text):
+                num = match.group()
+                if "." in num or len(num) >= 3:
+                    hard[num] += 1  # 事实级数字:小数/百分位/≥3位(年份、量级)
+                else:
+                    soft[num] += 1  # 记号级数字:层编号、序号等
+            return hard, soft
+
+        orig_hard, orig_soft = hard_soft(orig_clean)
+        pol_hard, pol_soft = hard_soft(pol_clean)
+        violations: list[GuardViolation] = []
+
+        if orig_hard != pol_hard:
+            missing = orig_hard - pol_hard
+            added = pol_hard - orig_hard
+            detail = f"事实数字不一致:原文 {dict(orig_hard)},润色后 {dict(pol_hard)}"
             if missing:
                 detail += f",丢失 {dict(missing)}"
             if added:
                 detail += f",新增 {dict(added)}"
-            return [GuardViolation("numbers", detail, original, polished)]
-        return []
+            violations.append(GuardViolation("numbers", detail, original, polished))
+            return violations
+
+        # 记号级数字:新增原文没有的数值 = 幻觉,硬拒;
+        # 计数下降(重写时合并引用,如"第 1 层与第 2 层"→"前两层")只警告
+        new_values = {
+            v: c for v, c in (pol_soft - orig_soft).items() if v not in orig_hard
+        }
+        if new_values:
+            violations.append(
+                GuardViolation(
+                    "numbers",
+                    f"新增原文没有的数字:{dict(new_values)}",
+                    original,
+                    polished,
+                )
+            )
+        dropped = orig_soft - pol_soft
+        if dropped:
+            violations.append(
+                GuardViolation(
+                    "numbers_soft",
+                    f"记号级数字计数下降(引用合并,非事实丢失):{dict(dropped)}",
+                    original,
+                    polished,
+                )
+            )
+        return violations
 
     @staticmethod
     def _check_units(original: str, polished: str) -> list[GuardViolation]:

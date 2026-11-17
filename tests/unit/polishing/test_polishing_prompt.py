@@ -89,9 +89,11 @@ class TestFulltextPrompt:
             "## 标题\n\n正文。", self.make_context(), "deep"
         )
         assert system is FULLTEXT_POLISHING_RULES
-        assert "⟦" in system and "原样保留" in system
+        assert "⟦" in system and "原样" in system and "原顺序" in system
         assert "合并" in system  # 明确授权合并/拆分段落
         assert "层级" in system  # 标题层级数量不变
+        assert "⟦B" not in system and "⟦P" not in system  # 不教具体语法,防模型自造标记
+        assert "严禁创建" in system  # 明令禁止新增标记
 
     def test_fulltext_prompt_keeps_level_and_terms(self):
         manager = PolishingPromptManager()

@@ -58,9 +58,23 @@ class TestNumbers:
         result = GUARD.check("命中率为 90%。", "命中率为 95%。", [])
         assert not result.passed
 
-    def test_number_dropped_rejected(self):
+    def test_small_integer_drop_demoted_to_warning(self):
+        # 记号密集文章(h1/第 1 层)重写时合并引用是正常润色:
+        # 裸小整数(无单位/小数/≥3位)计数下降只警告,不再硬拒
         result = GUARD.check("需要 3 个节点。", "需要若干个节点。", [])
+        assert result.passed
+        assert any(v.check == "numbers_soft" for v in result.warnings)
+
+    def test_notation_merge_passes(self):
+        original = "第 1 层与第 2 层的输出,送入第 2 层继续计算。"
+        polished = "前一层的输出送入后一层继续计算。"
+        result = GUARD.check(original, polished, [])
+        assert result.passed
+
+    def test_new_small_integer_still_rejected(self):
+        result = GUARD.check("隐藏层负责特征提取。", "第 7 个隐藏层负责特征提取。", [])
         assert not result.passed
+        assert any(v.check == "numbers" for v in result.violations)
 
 
 class TestNegation:
@@ -127,6 +141,13 @@ class TestUnits:
         result = GUARD.check("延迟为 4 ms。", "延迟为 4 s。", [])
         assert not result.passed
         assert any(v.check == "units" for v in result.violations)
+
+    def test_standalone_english_a_not_counted_as_unit(self):
+        # 单位字母必须紧跟数字才算;"a" 作冠词不得按安培计数
+        result = GUARD.check(
+            "this is a cache of a neural network", "this is a neural network cache", []
+        )
+        assert result.passed
 
 
 class TestEdgeCases:
