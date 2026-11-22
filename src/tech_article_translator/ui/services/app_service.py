@@ -261,7 +261,9 @@ class AppService:
                 )
 
         rows = []
-        for node in doc.nodes:
+        # 只展示顶层节点:重装配按顶层行区间写导出,子节点(list_item 等)
+        # 的人工编辑不会体现在输出里,开行编辑等于静默丢失用户修改
+        for node in doc.top_level_nodes:
             if not node.is_translatable:
                 continue
             quality_hints = node_quality.get(node.node_id, [])

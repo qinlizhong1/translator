@@ -158,3 +158,21 @@ async def test_start_polishing_fulltext_mode_reaches_engine(service):
     assert result.failed_nodes == 0
     assert ModeCounter.fulltext_calls >= 1
     assert ModeCounter.node_calls == 0
+
+
+async def test_editor_rows_exclude_child_nodes(service):
+    # 子节点(list_item)不独立成行:重装配只走顶层区间,
+    # 子节点行的人工编辑不会进导出——展示层必须与工作单元一致
+    from tech_article_translator.models import NodeType
+
+    await service.start_translation(
+        "# T\n\n第一段正文内容。\n\n- 列表项甲内容。\n- 列表项乙内容。\n",
+        "T", None,
+        provider=MockProvider(), provider_name="mock", model_name="mock",
+    )
+    article_id = (await service.list_articles())[0].id
+    rows = await service.load_editor_rows(article_id)
+    doc_types = {row.node_type for row in rows}
+    assert "list" in doc_types
+    assert "list_item" not in doc_types
+    assert all(not row.node_type == "list_item" for row in rows)
