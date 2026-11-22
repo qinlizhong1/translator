@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 STYLE_ITEMS = {
+    "自动（按文章分析）": "auto",
     "专业准确": "professional",
     "自然中文": "natural",
     "忠实原文": "faithful",

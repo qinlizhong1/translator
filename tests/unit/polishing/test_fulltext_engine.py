@@ -227,3 +227,31 @@ class TestFulltextCancel:
 
         assert result.aborted_reason == "cancelled"
         assert provider.fulltext_calls == 1  # 第二批(H2)不再调用
+
+
+class TestCrossBatchContext:
+    async def test_second_batch_receives_first_batch_tail(self):
+        markdown = (
+            "# 中文标题甲\n\n第一章的完整内容在此说明清楚。\n\n"
+            "## 第二章标题乙\n\n第二章的完整内容在此说明清楚。\n"
+        )
+
+        class CapturingProvider(HybridProvider):
+            def __init__(self):
+                super().__init__([ECHO, ECHO])
+                self.fulltext_users = []
+
+            async def complete(self, system, user, *, json_mode=True):
+                if FULLTEXT_MARKER in user:
+                    self.fulltext_users.append(user)
+                return await super().complete(system, user)
+
+        provider = CapturingProvider()
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(markdown)
+
+        await engine.polish_document(doc, make_analysis())
+
+        assert provider.fulltext_calls == 2
+        second = provider.fulltext_users[1]
+        assert "第一章的完整内容在此说明清楚" in second  # 上一批润色尾部注入

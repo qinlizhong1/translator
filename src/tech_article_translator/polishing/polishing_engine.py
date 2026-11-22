@@ -296,6 +296,9 @@ class PolishingEngine:
             prev_paragraph_original=prev_paragraph_original,
             prev_paragraph_polished=prev_paragraph_polished,
             next_paragraph_original=next_paragraph_original,
-            terminology=self.terminology.select_for_text(current_node.raw),
+            # 润色输入是中文,术语按译名匹配才能带出条目
+            terminology=self.terminology.select_for_text(
+                current_node.raw, match_target=True
+            ),
             style=self.polishing_config.style,
         )

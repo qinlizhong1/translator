@@ -180,3 +180,22 @@ async def test_manually_edited_nodes_not_overwritten():
     result = await engine.translate_document(doc, make_analysis())
     assert "人工译文。" in target.translated_content
     assert result.failed_nodes == 0
+
+
+class TestTail:
+    def test_tail_starts_at_sentence_boundary(self):
+        from tech_article_translator.translation.translation_engine import (
+            TranslationEngine,
+        )
+
+        text = "前一句完整结束。后半句还在继续没有被截断的问题内容尾巴"
+        tail = TranslationEngine._tail(text, 20)
+        assert tail.startswith("后半句")  # 不从句中起头
+
+    def test_tail_hard_slice_without_boundary(self):
+        from tech_article_translator.translation.translation_engine import (
+            TranslationEngine,
+        )
+
+        text = "没有任何句读符号的连续文本内容"
+        assert TranslationEngine._tail(text, 6) == "连续文本内容"

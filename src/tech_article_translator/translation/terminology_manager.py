@@ -65,13 +65,20 @@ class TerminologyManager:
                 conflicts.append((entries[0], entries[1]))
         return conflicts
 
-    def select_for_text(self, text: str) -> list[TerminologyEntry]:
+    def select_for_text(
+        self, text: str, *, match_target: bool = False
+    ) -> list[TerminologyEntry]:
+        """match_target=True 同时按译名匹配(润色场景:输入是中文,
+        英文源词不会出现,术语表靠译名才能生效)。"""
         lowered = text.lower()
         matched: list[TerminologyEntry] = []
         for entry in self._entries.values():
             if not entry.enabled:
                 continue
-            if self._contains_term(lowered, entry.source_term.lower()):
+            if self._contains_term(lowered, entry.source_term.lower()) or (
+                match_target
+                and self._contains_term(lowered, entry.target_term.lower())
+            ):
                 matched.append(entry)
 
         best_by_term: dict[str, TerminologyEntry] = {}
@@ -203,3 +210,31 @@ def _open_csv_text(file_path: Path):
     else:
         text = raw.decode("utf-8", errors="replace")
     return io.StringIO(text, newline="")
+
+
+def overlay_analysis_terms(
+    base: TerminologyManager, analysis
+) -> TerminologyManager:
+    """Task-scoped terminology view: user entries plus the analyzer's
+    per-article suggestions. Suggestions lose to existing user entries
+    (same source term), so the user's glossary always wins."""
+    overlay = TerminologyManager()
+    for entry in base.list_entries():
+        overlay.add(entry)
+    if analysis is None:
+        return overlay
+    known_sources = {e.source_term.lower() for e in base.list_entries()}
+    for index, suggestion in enumerate(analysis.terminology):
+        if not suggestion.source.strip() or not suggestion.target.strip():
+            continue
+        if suggestion.source.lower() in known_sources:
+            continue
+        overlay.add(
+            TerminologyEntry(
+                id=f"analysis-{index}",
+                source_term=suggestion.source.strip(),
+                target_term=suggestion.target.strip(),
+                description=suggestion.description,
+            )
+        )
+    return overlay

@@ -471,7 +471,15 @@ class TranslationEngine:
 
     @staticmethod
     def _tail(text: str, limit: int) -> str:
-        return text[-limit:] if limit > 0 else ""
+        """Tail slice for the next chunk's context, starting at a sentence
+        boundary when one is nearby — a mid-sentence head reads like noise."""
+        if limit <= 0 or not text:
+            return ""
+        tail = text[-limit:]
+        for index, char in enumerate(tail[:120]):
+            if char in "。！？；!?\n":
+                return tail[index + 1 :].lstrip()
+        return tail
 
 
 def _ancestor_ids(doc: ParsedDocument, node: DocumentNode, ancestor_id: str) -> bool:

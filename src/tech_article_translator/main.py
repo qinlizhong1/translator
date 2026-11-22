@@ -48,7 +48,7 @@ from tech_article_translator.translation.translation_engine import TranslationEn
 
 logger = logging.getLogger("tech_article_translator.cli")
 
-STYLES = ("professional", "natural", "faithful", "popular", "custom")
+STYLES = ("auto", "professional", "natural", "faithful", "popular", "custom")
 
 _DEEPSEEK_BASE = "https://api.deepseek.com"
 _SETTINGS_WHITELIST = {"default_provider", "style", "target_tokens", "export_dir", "max_concurrency"}

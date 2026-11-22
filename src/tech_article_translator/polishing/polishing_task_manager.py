@@ -32,7 +32,10 @@ from tech_article_translator.polishing.polishing_engine import (
     PolishingEngine,
     PolishResult,
 )
-from tech_article_translator.translation.terminology_manager import TerminologyManager
+from tech_article_translator.translation.terminology_manager import (
+    TerminologyManager,
+    overlay_analysis_terms,
+)
 
 logger = logging.getLogger("tech_article_translator.polishing.manager")
 
@@ -101,6 +104,7 @@ class PolishingTaskManager:
         await self.settings.set(f"analysis:{article.id}", _safe_dump(analysis))
         await self._save_task(task, TranslationTaskStatus.TRANSLATING)
 
+        task_terminology = overlay_analysis_terms(self.terminology, analysis)
         if self.mode == "fulltext":
             from tech_article_translator.polishing.fulltext_engine import (
                 FulltextPolishingEngine,
@@ -108,13 +112,13 @@ class PolishingTaskManager:
 
             engine = FulltextPolishingEngine(
                 provider=self.provider,
-                terminology=self.terminology,
+                terminology=task_terminology,
                 level=self.level,
             )
         else:
             engine = PolishingEngine(
                 provider=self.provider,
-                terminology=self.terminology,
+                terminology=task_terminology,
                 chunk_config=self.chunk_config,
                 polishing_config=self.polishing_config,
                 level=self.level,

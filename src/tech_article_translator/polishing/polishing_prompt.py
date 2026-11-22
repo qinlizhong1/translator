@@ -190,6 +190,8 @@ class PolishingPromptManager:
         lines.append("")
         if context.article_summary:
             lines.append(f"【全文摘要】{context.article_summary}")
+        if context.prev_chapter_tail:
+            lines.append(f"【上一章节结尾(已润色,衔接此处继续)】{context.prev_chapter_tail}")
         if context.terminology:
             terms = "\n".join(
                 f"- {e.source_term} → {e.target_term}" for e in context.terminology

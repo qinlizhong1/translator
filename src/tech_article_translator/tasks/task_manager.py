@@ -41,7 +41,10 @@ from tech_article_translator.translation.translation_engine import (
     EngineResult,
     TranslationEngine,
 )
-from tech_article_translator.translation.terminology_manager import TerminologyManager
+from tech_article_translator.translation.terminology_manager import (
+    TerminologyManager,
+    overlay_analysis_terms,
+)
 
 logger = logging.getLogger("tech_article_translator.tasks.manager")
 
@@ -188,9 +191,9 @@ class TranslationTaskManager:
 
         engine = TranslationEngine(
             provider=self.provider,
-            terminology=self.terminology,
+            terminology=overlay_analysis_terms(self.terminology, analysis),
             chunk_config=self.chunk_config,
-            engine_config=self.engine_config,
+            engine_config=self._style_resolved_config(analysis),
         )
 
         async def on_chunk_done(chunk: TranslationChunk, outcome: ChunkOutcome) -> None:
@@ -286,6 +289,15 @@ class TranslationTaskManager:
             "task %s chunk %s persisted: %s (attempt %d)",
             task.id, chunk.chunk_id, outcome.status.value, outcome.attempts,
         )
+
+    def _style_resolved_config(self, analysis: ArticleAnalysis | None):
+        """style="auto" 时按分析建议的风格翻译;显式选择不受影响。"""
+        if self.engine_config.style != "auto":
+            return self.engine_config
+        suggested = (analysis.translation_style if analysis else "") or ""
+        if suggested in ("professional", "natural", "faithful", "popular"):
+            return self.engine_config.model_copy(update={"style": suggested})
+        return self.engine_config.model_copy(update={"style": "professional"})
 
     async def _set_status(self, task: TranslationTaskRecord, status: TranslationTaskStatus) -> None:
         task.status = status

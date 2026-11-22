@@ -125,3 +125,25 @@ class TestFulltextPrompt:
         ).stdout
         current = Path(pm.__file__).read_text(encoding="utf-8")
         assert constant_source(current, "POLISHING_RULES") == constant_source(head, "POLISHING_RULES")
+
+
+class TestFulltextPromptContext:
+    def make_context(self, **overrides):
+        defaults = dict(
+            article_summary="摘要",
+            prev_chapter_tail="上一章节润色后的结尾内容。",
+        )
+        defaults.update(overrides)
+        return PolishContext(**defaults)
+
+    def test_prev_chapter_tail_rendered(self):
+        manager = PolishingPromptManager()
+        _, user = manager.build_fulltext_prompt("正文。", self.make_context(), "deep")
+        assert "上一章节润色后的结尾内容。" in user
+
+    def test_no_tail_no_marker(self):
+        manager = PolishingPromptManager()
+        _, user = manager.build_fulltext_prompt(
+            "正文。", self.make_context(prev_chapter_tail=""), "deep"
+        )
+        assert "上一章节结尾" not in user

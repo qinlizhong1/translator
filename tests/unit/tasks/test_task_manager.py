@@ -192,3 +192,52 @@ async def test_rerun_records_history(db):
     await history.record(target.node_id, "旧译文", "新译文", source="manual")
     entries = await history.list_for_node(target.node_id)
     assert entries and entries[-1]["new_translation"] == "新译文"
+
+
+class _RecordingProvider(MockProvider):
+    def __init__(self):
+        super().__init__()
+        self.users = []
+
+    async def translate(self, system, user):
+        self.users.append(user)
+        return await super().translate(system, user)
+
+
+@pytest.fixture
+async def db(tmp_path):
+    database = Database(tmp_path / "terms.sqlite3")
+    await database.connect()
+    await database.migrate()
+    yield database
+    await database.close()
+
+
+async def test_analysis_terminology_injected_into_prompts(db):
+    from tech_article_translator.models.translation import TerminologySuggestion
+
+    provider = _RecordingProvider()
+    manager = TranslationTaskManager(
+        provider=provider, db=db, terminology_manager=TerminologyManager(),
+        provider_name="mock", model_name="mock",
+    )
+    analysis = ArticleAnalysis(
+        article_title="A",
+        summary="s",
+        terminology=[
+            TerminologySuggestion(source="paragraph", target="段落甲", description="")
+        ],
+    )
+
+    await manager.start(
+        Article(
+            id="a-terms-1", title="A", source_type="paste",
+            original_content=TEXT, original_content_hash="h1",
+        ),
+        MarkdownParser().parse(TEXT),
+        analysis=analysis,
+    )
+
+    assert provider.users
+    joined = "\n".join(provider.users)
+    assert "paragraph → 段落甲" in joined  # 分析建议术语进入翻译提示词

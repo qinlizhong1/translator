@@ -213,3 +213,71 @@ class TestCsvEncoding:
         path = tmp_path / "odd.csv"
         path.write_text("只有一列\n", encoding="utf-8")
         assert TerminologyManager().import_csv(path) == 0
+
+
+class TestMatchTarget:
+    def test_match_target_matches_chinese_translation_name(self):
+        from tech_article_translator.models import TerminologyEntry
+
+        mgr = TerminologyManager()
+        mgr.add(
+            TerminologyEntry(
+                id="t1", source_term="cache line", target_term="缓存行"
+            )
+        )
+        # 中文文本里只有译名出现;润色场景需按译名带出条目
+        selected = mgr.select_for_text("缓存行是内存传输的基本单位。", match_target=True)
+        assert [e.id for e in selected] == ["t1"]
+
+    def test_default_matching_unchanged_for_translation(self):
+        from tech_article_translator.models import TerminologyEntry
+
+        mgr = TerminologyManager()
+        mgr.add(
+            TerminologyEntry(
+                id="t1", source_term="cache line", target_term="缓存行"
+            )
+        )
+        assert mgr.select_for_text("缓存行是内存传输的基本单位。") == []
+        assert len(mgr.select_for_text("the cache line size")) == 1
+
+
+class TestAnalysisOverlay:
+    def test_analysis_terms_injected_below_user_entries(self):
+        from tech_article_translator.models import ArticleAnalysis, TerminologyEntry
+        from tech_article_translator.models.translation import TerminologySuggestion
+        from tech_article_translator.translation.terminology_manager import (
+            overlay_analysis_terms,
+        )
+
+        base = TerminologyManager()
+        base.add(
+            TerminologyEntry(id="u1", source_term="cache", target_term="用户缓存")
+        )
+        analysis = ArticleAnalysis(
+            article_title="t",
+            summary="s",
+            terminology=[
+                TerminologySuggestion(
+                    source="cache", target="分析缓存", description=""
+                ),  # 与用户表冲突 → 丢弃
+                TerminologySuggestion(
+                    source="cache line", target="缓存行", description="传输单位"
+                ),  # 新术语 → 注入
+            ],
+        )
+
+        overlay = overlay_analysis_terms(base, analysis)
+        selected = overlay.select_for_text("cache and cache line")
+        by_source = {e.source_term: e for e in selected}
+        assert by_source["cache"].target_term == "用户缓存"  # 用户表优先
+        assert by_source["cache line"].target_term == "缓存行"
+
+    def test_no_analysis_no_change(self):
+        from tech_article_translator.translation.terminology_manager import (
+            overlay_analysis_terms,
+        )
+
+        base = TerminologyManager()
+        overlay = overlay_analysis_terms(base, None)
+        assert overlay.list_entries() == []

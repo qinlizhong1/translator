@@ -68,24 +68,33 @@ class FulltextPolishingEngine:
         batches = build_batches(
             doc.top_level_nodes, self.estimator, self.max_batch_tokens
         )
+        prev_polished_tail = ""
         for batch in batches:
             if cancel_event is not None and cancel_event.is_set():
                 result.aborted_reason = result.aborted_reason or "cancelled"
                 break
-            await self._polish_batch(doc, batch, analysis, on_chunk_done, result)
+            tail = await self._polish_batch(
+                doc, batch, analysis, on_chunk_done, result, prev_polished_tail
+            )
+            if tail:
+                prev_polished_tail = tail
         return result
 
-    async def _polish_batch(self, doc, batch, analysis, on_chunk_done, result) -> None:
+    async def _polish_batch(
+        self, doc, batch, analysis, on_chunk_done, result, prev_polished_tail: str = ""
+    ) -> str:
+        """Returns the batch's polished live-text tail for the next batch's
+        context (empty when skipped or on resume)."""
         batch_input = build_batch_input(batch, self.protector)
         for node in batch_input.skipped_nodes:
             node.translation_status = NodeTranslationStatus.SKIPPED
         if not batch_input.live_nodes:
-            return
+            return ""
 
         if all(
             n.translated_content is not None for n in batch_input.live_nodes
         ):
-            return  # resume: 该批已完成
+            return self._live_tail(batch_input.live_nodes)  # resume: 该批已完成
 
         if any(n.is_manually_edited for n in batch_input.live_nodes):
             # 人工定稿批整体跳过:不发 outcome(manager guard_only 谓词
@@ -96,11 +105,14 @@ class FulltextPolishingEngine:
                 "batch skipped: contains manually edited node %s",
                 batch_input.live_nodes[0].node_id,
             )
-            return
+            return ""
 
         context = PolishContext(
             article_summary=analysis.summary,
-            terminology=self.terminology.select_for_text(batch_input.text),
+            prev_chapter_tail=prev_polished_tail,
+            terminology=self.terminology.select_for_text(
+                batch_input.text, match_target=True
+            ),
         )
         system, user = self.prompt_manager.build_fulltext_prompt(
             batch_input.text, context, self.level
@@ -134,7 +146,7 @@ class FulltextPolishingEngine:
             await self._fallback_per_node(
                 doc, batch_input, analysis, on_chunk_done, result, last_issues
             )
-            return
+            return self._live_tail(batch_input.live_nodes)
 
         try:
             updates = graft_batch_output(batch, batch_input, restored.text)
@@ -143,7 +155,7 @@ class FulltextPolishingEngine:
             await self._fallback_per_node(
                 doc, batch_input, analysis, on_chunk_done, result, [str(error)]
             )
-            return
+            return self._live_tail(batch_input.live_nodes)
 
         for update in updates:
             node = doc.node_by_id(update.node_id)
@@ -157,6 +169,19 @@ class FulltextPolishingEngine:
                 awaitable = on_chunk_done(node, outcome)
                 if hasattr(awaitable, "__await__"):
                     await awaitable
+        return self._live_tail(batch_input.live_nodes)
+
+    @staticmethod
+    def _live_tail(live_nodes, limit: int = 400) -> str:
+        """Polished tail of the batch's live text, feeding the next batch's
+        context; empty content (absorbed nodes) contributes nothing."""
+        parts = [
+            (n.translated_content or "").strip()
+            for n in live_nodes
+            if n.node_type.value != "heading"
+        ]
+        text = "".join(parts)
+        return text[-limit:] if len(text) > limit else text
 
     async def _complete(self, system: str, user: str) -> str:
         return await self.provider.complete(system, user, json_mode=False)
