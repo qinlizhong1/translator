@@ -187,3 +187,46 @@ class TestProtectedChecks:
         translated = "# T\n\n| 甲 | 乙 |\n|---|---|\n| 1 |\n"
         report = check_pair(original, translated)
         assert any(i.code == "table_structure_changed" for i in report.issues)
+
+
+class TestNumberAndResidueChecks:
+    def _docs(self, translated_paragraph: str):
+        source = "# Cache\n\nThe cache line is 64 bytes and costs 90% less.\n"
+        original = MarkdownParser().parse(source)
+        translated = MarkdownParser().parse(source)
+        for node in translated.top_level_nodes:
+            if node.node_type.value == "paragraph":
+                node.translated_content = translated_paragraph + "\n"
+        return original, translated
+
+    def test_changed_number_flagged_as_error(self):
+        original, translated = self._docs("缓存行为 46 字节,成本降低 90%。")
+        report = QualityChecker().check(original, translated)
+        codes = [i.code for i in report.issues if i.code == "number_mismatch"]
+        assert codes and not report.passed
+
+    def test_preserved_numbers_pass(self):
+        original, translated = self._docs("缓存行为 64 字节,成本降低 90%。")
+        report = QualityChecker().check(original, translated)
+        assert not any(i.code == "number_mismatch" for i in report.issues)
+
+    def test_manually_edited_nodes_exempt(self):
+        original, translated = self._docs("缓存行为 46 字节。")
+        for node in translated.top_level_nodes:
+            if node.node_type.value == "paragraph":
+                node.is_manually_edited = True
+        report = QualityChecker().check(original, translated, manual_edits={"n0002"})
+        assert not any(i.code == "number_mismatch" for i in report.issues)
+
+    def test_english_residue_flagged_as_warning(self):
+        original, translated = self._docs(
+            "缓存很重要。The cache is a small fast memory located close to the CPU core."
+        )
+        report = QualityChecker().check(original, translated)
+        residues = [i for i in report.issues if i.code == "english_residue"]
+        assert residues and residues[0].severity == "warning"
+
+    def test_short_english_terms_not_flagged(self):
+        original, translated = self._docs("使用 CPU 缓存与 GPU 加速。")
+        report = QualityChecker().check(original, translated)
+        assert not any(i.code == "english_residue" for i in report.issues)

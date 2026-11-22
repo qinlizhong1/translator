@@ -1,9 +1,16 @@
 """Deterministic quality checks (spec 12.1): node alignment, order, and
 structure preservation between the original and the translated document."""
 
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 from tech_article_translator.models import NodeType, ParsedDocument
+
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+_URL_RE = re.compile(r"https?://\S+")
+# 连续 8 个以上英文单词 = 疑似整句漏翻(术语/专有名词不会连这么长)
+_ENGLISH_RUN_RE = re.compile(r"[A-Za-z]+(?:\s+[A-Za-z]+){7,}")
 
 
 @dataclass
@@ -35,7 +42,78 @@ class QualityChecker:
         self._check_alignment(original, translated, report)
         self._check_images(original, translated, report, source_dir)
         self._check_protected(original, translated, report, manual_edits or set())
+        self._check_numbers(original, translated, report, manual_edits or set())
+        self._check_english_residue(original, translated, report, manual_edits or set())
         return report
+
+    @staticmethod
+    def _final_content(node) -> str:
+        return node.translated_content if node.translated_content is not None else node.raw
+
+    def _check_numbers(
+        self, original, translated, report, manual_edits: set[str]
+    ) -> None:
+        """数字是事实:原文出现的数字必须逐个出现在译文中(剥离 URL)。
+        人工改写节点豁免(用户对内容负责)。"""
+        translated_by_id = {n.node_id: n for n in translated.top_level_nodes}
+        for original_node in original.top_level_nodes:
+            target = translated_by_id.get(original_node.node_id)
+            if target is None or not original_node.is_translatable:
+                continue
+            if target.node_id in manual_edits or target.is_manually_edited:
+                continue
+            source_numbers = Counter(
+                _NUMBER_RE.findall(_URL_RE.sub("", original_node.raw))
+            )
+            final_numbers = Counter(
+                _NUMBER_RE.findall(_URL_RE.sub("", self._final_content(target)))
+            )
+            if source_numbers != final_numbers:
+                missing = source_numbers - final_numbers
+                added = final_numbers - source_numbers
+                # 与润色 L1 的分级语义一致:事实级数字(小数/≥3位)任何
+                # 变化、或新增原文没有的数值 = 错误;记号级小整数仅计数
+                # 下降(如"第 1 层/第 2 层"合并) = 警告
+                hard_missing = {
+                    v: c for v, c in missing.items() if "." in v or len(v) >= 3
+                }
+                soft_only = not hard_missing and not added
+                detail = f"数字不一致:原文 {dict(source_numbers)},译文 {dict(final_numbers)}"
+                if missing:
+                    detail += f",丢失 {dict(missing)}"
+                if added:
+                    detail += f",新增 {dict(added)}"
+                report.issues.append(
+                    ValidationIssue(
+                        code="number_mismatch",
+                        severity="warning" if soft_only else "error",
+                        node_id=target.node_id,
+                        message=detail,
+                    )
+                )
+
+    def _check_english_residue(
+        self, original, translated, report, manual_edits: set[str]
+    ) -> None:
+        """连续长英文串 = 疑似整句漏翻,警告级(术语密集段落有合法长串)。"""
+        translated_by_id = {n.node_id: n for n in translated.top_level_nodes}
+        for original_node in original.top_level_nodes:
+            target = translated_by_id.get(original_node.node_id)
+            if target is None or not original_node.is_translatable:
+                continue
+            if target.node_id in manual_edits or target.is_manually_edited:
+                continue
+            final = _URL_RE.sub("", self._final_content(target))
+            match = _ENGLISH_RUN_RE.search(final)
+            if match:
+                report.issues.append(
+                    ValidationIssue(
+                        code="english_residue",
+                        severity="warning",
+                        node_id=target.node_id,
+                        message=f"疑似未翻译的英文片段:{match.group()[:60]}…",
+                    )
+                )
 
     def _check_protected(
         self,
