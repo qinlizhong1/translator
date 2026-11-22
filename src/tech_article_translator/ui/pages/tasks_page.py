@@ -236,7 +236,12 @@ class TasksPage(QWidget):
 
         def build_then_resume():
             async def run():
-                provider = NewTranslationPage._build_provider(task_record.provider)
+                provider = NewTranslationPage._build_provider(
+                    task_record.provider,
+                    db_path=getattr(
+                        getattr(self.service, "db", None), "db_path", None
+                    ),
+                )
                 if is_polish:
                     return await self.service.resume_polishing(
                         article_id,

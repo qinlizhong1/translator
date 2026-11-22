@@ -69,7 +69,8 @@ class NewTranslationPage(QWidget):
         options.addRow("翻译风格", self.style_combo)
 
         self.provider_combo = QComboBox()
-        self.provider_combo.addItems(list(PROVIDER_ITEMS))
+        self.provider_items = dict(PROVIDER_ITEMS)
+        self.provider_combo.addItems(list(self.provider_items))
         options.addRow("模型", self.provider_combo)
 
         self.image_combo = QComboBox()
@@ -109,12 +110,24 @@ class NewTranslationPage(QWidget):
             return
 
         def factory():
-            return self.service.get_setting("default_provider", None)
+            async def _load():
+                name = await self.service.get_setting("default_provider", None)
+                providers = await self.service.get_setting("providers", [])
+                return name, providers
 
-        def done(name):
+            return _load()
+
+        def done(payload):
+            name, providers = payload
+            # 自定义模型(模型配置页保存的名字)加入下拉框
+            for entry in providers or []:
+                entry_name = entry.get("name", "")
+                if entry_name and entry_name not in self.provider_items.values():
+                    self.provider_items[entry_name] = entry_name
+                    self.provider_combo.addItem(entry_name)
             if not name:
                 return
-            for label, value in PROVIDER_ITEMS.items():
+            for label, value in self.provider_items.items():
                 if value == name:
                     self.provider_combo.setCurrentText(label)
                     return
@@ -182,7 +195,9 @@ class NewTranslationPage(QWidget):
                 "text": "",
                 "title_hint": "",
                 "source_path": None,
-                "provider_name": PROVIDER_ITEMS[self.provider_combo.currentText()],
+                "provider_name": self.provider_items.get(
+                    self.provider_combo.currentText(), "mock"
+                ),
                 "style": STYLE_ITEMS[self.style_combo.currentText()],
                 "target_tokens": self.target_tokens.value(),
                 "image_mode": IMAGE_MODES[self.image_combo.currentText()],
@@ -213,7 +228,9 @@ class NewTranslationPage(QWidget):
             "text": text,
             "title_hint": first_line,
             "source_path": source_path,
-            "provider_name": PROVIDER_ITEMS[self.provider_combo.currentText()],
+            "provider_name": self.provider_items.get(
+                    self.provider_combo.currentText(), "mock"
+                ),
             "style": STYLE_ITEMS[self.style_combo.currentText()],
             "target_tokens": self.target_tokens.value(),
             "image_mode": IMAGE_MODES[self.image_combo.currentText()],
@@ -227,7 +244,10 @@ class NewTranslationPage(QWidget):
         output_dir = self.output_dir_edit.text().strip()
         import asyncio
 
-        provider = self._build_provider(args["provider_name"])
+        provider = self._build_provider(
+            args["provider_name"],
+            db_path=getattr(getattr(self.service, "db", None), "db_path", None),
+        )
         url = args.get("url") or None
 
         image_mode = args.get("image_mode", "keep")
@@ -312,12 +332,19 @@ class NewTranslationPage(QWidget):
         self.navigate.emit("tasks")
 
     @staticmethod
-    def _build_provider(provider_name: str):
-        from tech_article_translator.providers.factory import build_provider
-        from tech_article_translator.providers.mock_provider import MockProvider
+    def _build_provider(provider_name: str, db_path=None):
+        """db_path:合并模型配置页保存的 base_url/model(不传则退回纯 factory)。"""
+        from tech_article_translator.providers.factory import (
+            build_provider,
+            build_provider_from_settings,
+        )
 
         if provider_name == "mock":
+            from tech_article_translator.providers.mock_provider import MockProvider
+
             return MockProvider()
+        if db_path is not None:
+            return build_provider_from_settings(provider_name, db_path)
         return build_provider(provider_name)
 
     def _on_error(self, error):

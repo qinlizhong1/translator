@@ -81,7 +81,9 @@ class TestFactory:
         assert build_provider("glm").name == "glm"
 
     def test_unknown_name(self):
+        # 未知名字现在是"自定义 provider"路径:无 Base URL 时给友好错误而非 ValueError
+        from tech_article_translator.core.exceptions import ProviderError
         from tech_article_translator.providers.factory import build_provider
 
-        with pytest.raises(ValueError):
+        with pytest.raises(ProviderError, match="Base URL"):
             build_provider("nope")

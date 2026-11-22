@@ -189,7 +189,9 @@ class PolishPage(QWidget):
         context_window = self.context_window.value()
 
         from tech_article_translator.ui.pages.new_translation_page import NewTranslationPage
-        provider = NewTranslationPage._build_provider(provider_name)
+        provider = NewTranslationPage._build_provider(
+            provider_name, db_path=getattr(getattr(self.service, "db", None), "db_path", None)
+        )
 
         def factory():
             async def run():
