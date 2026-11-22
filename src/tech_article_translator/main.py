@@ -224,6 +224,10 @@ def _export_and_copy_images(doc, args, outcomes) -> int:
     images = ImageManager().copy_local_images(doc, source_dir, Path(args.output))
     if images.copied:
         print(f"本地图片：复制 {len(images.copied)} 张")
+        # 引用已被改写为干净路径,重新生成 md(GUI 路径早有此步,CLI 一直缺失)
+        from tech_article_translator.translation.reassembler import reassemble
+
+        export_result.md_path.write_text(reassemble(doc), encoding="utf-8")
     if images.renamed:
         print(f"本地图片：重名改存 {len(images.renamed)} 张（内容不同，未覆盖原图）")
     if images.missing:
@@ -377,7 +381,7 @@ def _translate_persisted(args) -> int:
         return 1
     doc, result, task = outcome
     _print_result_summary(result)
-    args.title_hint = _guess_title_from_text(text if 'text' in dir() else doc.source_text)
+    args.title_hint = _guess_title_from_text(doc.source_text)
     print(f"任务：{task.id}（状态 {task.status.value}，进度 {task.progress:.0%}）")
     if task.status != TranslationTaskStatus.COMPLETED:
         print(f"可用 --resume 继续未完成的分段（--db {db_path}）")
@@ -613,17 +617,10 @@ def cmd_polish(args) -> int:
             if result.guard_rejections:
                 print(f"L1 保护拒绝:{result.guard_rejections} 段(技术准确性保护)")
 
-            # 导出
-            from tech_article_translator.export import MarkdownExporter
-            from tech_article_translator.export.markdown_exporter import translated_title
-
-            exporter = MarkdownExporter()
-            title = translated_title(doc) or _guess_title_from_text(text)
-            export_result = exporter.export(doc, Path(args.output), filename=title)
-            if export_result.md_path:
-                print(f"导出:{export_result.md_path}")
-            else:
-                print("完整性校验失败,未导出")
+            # 导出(与翻译路径一致:本地图片复制 + 引用改写 + 可选下载/打包)
+            export_code = _export_and_copy_images(doc, args, None)
+            if export_code != 0:
+                return export_code
             return result
         finally:
             await db.close()

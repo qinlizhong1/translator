@@ -62,3 +62,21 @@ class TestPolishCLI:
             "--mock", "--level", "deep",
         ])
         assert code == 0
+
+
+def test_polish_copies_local_images(tmp_path):
+    (tmp_path / "images").mkdir()
+    (tmp_path / "images" / "a.png").write_bytes(b"png-bytes-cli")
+    source = tmp_path / "img-article.md"
+    source.write_text(
+        "# 图片润色测试\n\n这一段正文内容用于润色流程。\n\n![示意图](images/a.png)\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "polished-img"
+    code = main(["polish", str(source), "-o", str(out), "--mock"])
+    assert code == 0
+    copied = list((out / "images").glob("a-*.png"))
+    assert copied, "CLI 润色应把本地图片复制进输出目录"
+    md_files = list(out.glob("*.md"))
+    content = md_files[0].read_text(encoding="utf-8")
+    assert "images/a-" in content  # 引用改写为干净路径
