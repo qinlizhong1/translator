@@ -73,3 +73,20 @@ async def test_terminology_unique_constraint(db):
             "INSERT INTO terminology (id, source_term, target_term, scope, enabled, created_at, updated_at)"
             " VALUES ('t2', 'Cache', '高速缓存', 'global', 1, '2026-01-01', '2026-01-01')"
         )
+
+
+class TestConnectionPragmas:
+    async def test_wal_and_busy_timeout_enabled(self, tmp_path):
+        import sqlite3
+
+        from tech_article_translator.storage.database import Database
+
+        db = Database(tmp_path / "pragma.sqlite3")
+        await db.connect()
+        try:
+            mode = await db.fetch_one("PRAGMA journal_mode")
+            timeout = await db.fetch_one("PRAGMA busy_timeout")
+            assert mode["journal_mode"] == "wal"
+            assert timeout["timeout"] == 5000
+        finally:
+            await db.close()

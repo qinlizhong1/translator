@@ -42,9 +42,12 @@ class Database:
         self._lock = asyncio.Lock()
 
     async def connect(self) -> None:
-        self._conn = await aiosqlite.connect(self.db_path)
+        self._conn = await aiosqlite.connect(self.db_path, timeout=5.0)
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA foreign_keys = ON")
+        # WAL 允许读写并发(直连 sqlite3 的 UI 删除路径与后台循环互不阻塞)
+        await self._conn.execute("PRAGMA journal_mode = WAL")
+        await self._conn.execute("PRAGMA busy_timeout = 5000")
 
     async def close(self) -> None:
         if self._conn is not None:
