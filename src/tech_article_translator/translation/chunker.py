@@ -216,7 +216,7 @@ class Chunker:
     def _list_item_segment(
         self, node: DocumentNode
     ) -> tuple[TranslatableSegment, dict[str, str]]:
-        text = ListCodec._item_text(node)
+        text = ListCodec.item_text(node)
         return self._protect_segment(
             f"{node.node_id}#it", node.node_id, text, kind="list_item"
         )

@@ -142,7 +142,7 @@ class TestListCodecRobustMatching:
         shuffled = [items[2], items[0], items[1]]
         wanted = {"alpha": "甲", "Auto.offset.reset": "乙", "gamma": "丙"}
         translations = {
-            f"{i.node_id}#it": wanted[ListCodec._item_text(i)] for i in shuffled
+            f"{i.node_id}#it": wanted[ListCodec.item_text(i)] for i in shuffled
         }
         result = ListCodec().rebuild(container.raw, shuffled, translations)
         lines = result.splitlines()

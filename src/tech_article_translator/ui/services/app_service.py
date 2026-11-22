@@ -445,6 +445,26 @@ class AppService:
             ("DELETE FROM translation_tasks WHERE id = ?", (task_id,)),
         ])
 
+    async def delete_completed_tasks(self) -> int:
+        """Delete ALL completed task rows (database-wide, not just visible)
+        and orphan chunk rows of articles left without any task."""
+        rows = await self.db.fetch_all(
+            "SELECT id FROM translation_tasks WHERE status = 'completed'"
+        )
+        if not rows:
+            return 0
+        ids = tuple(row["id"] for row in rows)
+        placeholders = ",".join("?" * len(ids))
+        await self.db.execute_many([
+            (f"DELETE FROM translation_tasks WHERE id IN ({placeholders})", ids),
+            (
+                "DELETE FROM translation_chunks WHERE article_id NOT IN"
+                " (SELECT DISTINCT article_id FROM translation_tasks)",
+                (),
+            ),
+        ])
+        return len(ids)
+
     async def start_polishing(
         self,
         text: str,

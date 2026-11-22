@@ -394,7 +394,7 @@ class TranslationEngine:
             items = descendants_of(container.node_id, {NodeType.LIST_ITEM})
             translations = {
                 f"{item.node_id}#it": item_texts.get(
-                    item.node_id, ListCodec._item_text(item)
+                    item.node_id, ListCodec.item_text(item)
                 )
                 for item in items
             }

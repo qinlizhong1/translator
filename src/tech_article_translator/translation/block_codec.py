@@ -20,7 +20,7 @@ _LIST_LINE = re.compile(r"^(\s*)([-*+]|\d+[.)])(\s+)(.*)$")
 
 class ListCodec:
     @staticmethod
-    def _item_text(item: DocumentNode) -> str:
+    def item_text(item: DocumentNode) -> str:
         first_line, *rest = item.raw.split("\n", 1)
         prefix_len = item.meta.get("indent", 0) + len(item.meta.get("marker", "")) + 1
         text = first_line[prefix_len:]
@@ -33,7 +33,7 @@ class ListCodec:
             TranslatableSegment(
                 segment_id=f"{item.node_id}#it",
                 node_id=item.node_id,
-                text=self._item_text(item),
+                text=self.item_text(item),
             )
             for item in items
         ]
@@ -97,7 +97,7 @@ class ListCodec:
             return False
         # 惰性续行项的 raw 含多行,指纹只认首行(标记行)文本;
         # 续行由 rebuild 原样保留。
-        first_line = self._item_text(item).split("\n", 1)[0]
+        first_line = self.item_text(item).split("\n", 1)[0]
         return line_text.strip() == first_line.strip()
 
     @staticmethod

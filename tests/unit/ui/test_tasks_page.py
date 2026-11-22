@@ -172,3 +172,49 @@ class TestSelectionSurvivesRefresh:
         page.refresh()
         assert page.task_table.currentRow() == 0
         assert page.selected_task is not None
+
+
+class TestDeleteViaService:
+    def test_delete_selected_uses_service_not_sqlite(self, qtbot, monkeypatch):
+        import asyncio
+
+        service = FakeService(tasks=[make_task()])
+        page, service, bridge = make_page(qtbot, service)
+        page.refresh()
+        page.task_table.selectRow(0)
+
+        monkeypatch.setattr("sqlite3.connect", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not touch sqlite3 directly")))
+        from PySide6.QtWidgets import QMessageBox
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+
+        service.deleted = []
+
+        async def delete_task(task_id):
+            service.deleted.append(task_id)
+
+        service.delete_task = delete_task
+        page.delete_button.click()
+
+        for factory, done, _err in bridge.submissions:
+            result = asyncio.run(factory())
+            if done is not None and result is not None:
+                done(result)
+        assert service.deleted == ["task-1"]
+
+    def test_delete_completed_uses_service(self, qtbot, monkeypatch):
+        import asyncio
+
+        page, service, bridge = make_page(qtbot)
+        from PySide6.QtWidgets import QMessageBox
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+
+        async def delete_completed_tasks():
+            return 3
+
+        service.delete_completed_tasks = delete_completed_tasks
+        page.delete_all_button.click()
+
+        for factory, done, _err in bridge.submissions:
+            result = asyncio.run(factory())
+            if done is not None and result is not None:
+                done(result)

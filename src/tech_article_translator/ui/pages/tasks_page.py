@@ -26,7 +26,7 @@ POLISH_STATUS_LABELS = {
     "checking": "检查中",
     "completed": "润色完成",
     "failed": "失败",
-    "cancelled": "已暂停",
+    "cancelled": "已取消",
 }
 
 
@@ -282,57 +282,33 @@ class TasksPage(QWidget):
         if answer != QMessageBox.Yes:
             return
 
-        import sqlite3 as _sqlite3
-
-        try:
-            conn = _sqlite3.connect(self.service.db.db_path)
+        async def do():
             for tid in task_ids:
-                conn.execute("DELETE FROM translation_tasks WHERE id = ?", (tid,))
-            conn.commit()
-            conn.close()
-            self.notify.emit(f"已删除 {len(task_ids)} 个任务")
-        except Exception as e:
-            self.notify.emit(f"删除失败:{e}")
-        self.refresh_async()
+                await self.service.delete_task(tid)
+            return len(task_ids)
+
+        def done(count):
+            self.notify.emit(f"已删除 {count} 个任务")
+            self.refresh_async()
+
+        self.bridge.submit(do, done, lambda e: self.notify.emit(f"删除失败:{e}"))
 
     def _delete_completed(self) -> None:
-        """Delete ALL completed tasks from the database, not just visible ones."""
-        import sqlite3 as _sqlite3
         from PySide6.QtWidgets import QMessageBox
 
-        try:
-            conn = _sqlite3.connect(self.service.db.db_path)
-            count = conn.execute(
-                "SELECT COUNT(*) FROM translation_tasks WHERE status = 'completed'"
-            ).fetchone()[0]
-        except Exception:
-            conn.close()
-            return
+        async def do():
+            return await self.service.delete_completed_tasks()
 
-        if count == 0:
-            conn.close()
-            self.notify.emit("没有已完成状态的任务")
-            return
+        def done(count):
+            if count == 0:
+                self.notify.emit("没有已完成状态的任务")
+            else:
+                self.notify.emit(f"已清除 {count} 个已完成任务")
+            self.refresh_async()
 
-        answer = QMessageBox.question(
-            self, "清除已完成",
-            f"确认删除数据库中全部 {count} 个已完成任务?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
+        self.bridge.submit(
+            do, done, lambda e: self.notify.emit(f"清除失败:{e}")
         )
-        if answer != QMessageBox.StandardButton.Yes:
-            conn.close()
-            return
-
-        try:
-            conn.execute("DELETE FROM translation_tasks WHERE status = 'completed'")
-            conn.commit()
-            conn.close()
-            self.notify.emit(f"已清除 {count} 个已完成任务")
-        except Exception as e:
-            conn.close()
-            self.notify.emit(f"清除失败:{e}")
-        self.refresh_async()
 
     def _cancel(self) -> None:
         task = self.selected_task

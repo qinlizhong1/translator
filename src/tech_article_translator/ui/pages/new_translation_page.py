@@ -310,32 +310,6 @@ class NewTranslationPage(QWidget):
         self.bridge.submit(factory, on_done, self._on_error)
         self.navigate.emit("tasks")
 
-    def factory():
-            async def run():
-                if url:
-                    article = await self.service.fetch_url(url)
-                    text = article.markdown + "\n"
-                    title = article.title
-                else:
-                    text = args["text"]
-                    title = args["title_hint"]
-                from tech_article_translator.models import compute_content_hash
-
-                await self.service.start_polishing(
-                    text=text,
-                    title_hint=title,
-                    source_path=args["source_path"],
-                    provider=provider,
-                    provider_name=args["provider_name"],
-                    model_name=getattr(provider.config, "model", args["provider_name"]),
-                    level=level,
-                )
-                article_id = f"p-{compute_content_hash(text)[:12]}"
-                return article_id
-
-            return run()
-
-
     @staticmethod
     def _build_provider(provider_name: str):
         from tech_article_translator.providers.factory import build_provider
