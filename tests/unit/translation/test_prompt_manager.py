@@ -119,3 +119,44 @@ class TestAuxiliaryPrompts:
         assert "Cache line" in user
         assert "缓存行" in user
         assert '"severity"' in system or '"severity"' in user
+
+
+class TestTableHintAndDescriptions:
+    def _chunk(self, kinds):
+        from tech_article_translator.models import TranslatableSegment, TranslationChunk
+
+        segments = [
+            TranslatableSegment(
+                segment_id=f"s{i}", node_id="n1", text=f"text {i}", kind=kind
+            )
+            for i, kind in enumerate(kinds)
+        ]
+        return TranslationChunk(
+            chunk_id="c1", article_id="a", chapter_id="ch000", sequence=1,
+            source_node_ids=["n1"], source_text="t",
+            segments=segments,
+        )
+
+    def test_table_cell_hint_present(self):
+        chunk = self._chunk(["text", "table_cell"])
+        _, user = PROMPT_MANAGER.build_translation(chunk, TranslationContext())
+        assert "表格单元格" in user
+
+    def test_no_table_hint_without_table_segments(self):
+        chunk = self._chunk(["text", "heading"])
+        _, user = PROMPT_MANAGER.build_translation(chunk, TranslationContext())
+        assert "表格单元格" not in user
+
+    def test_terminology_description_rendered(self):
+        from tech_article_translator.models import TerminologyEntry
+
+        context = TranslationContext(
+            terminology=[
+                TerminologyEntry(
+                    id="t", source_term="cell", target_term="单元格",
+                    description="表格中的基本单位,非生物学细胞",
+                )
+            ]
+        )
+        _, user = PROMPT_MANAGER.build_translation(self._chunk(["text"]), context)
+        assert "非生物学细胞" in user

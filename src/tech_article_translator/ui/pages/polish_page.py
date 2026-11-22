@@ -231,10 +231,7 @@ class PolishPage(QWidget):
                     mode=mode,
                     cancel_event=asyncio.Event(),
                 )
-                if isinstance(dup, dict) if "dup" in dir() else False:
-                    return dup
-                article_id = f"p-{compute_content_hash(run_text)[:12]}"
-                return article_id
+                return f"p-{compute_content_hash(run_text)[:12]}"
             return run()
 
         def on_done(article_id):

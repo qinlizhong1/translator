@@ -88,9 +88,15 @@ class PromptManager:
         if context.terminology:
             table = "\n".join(
                 f"- {entry.source_term} → {entry.target_term}"
+                + (f"（{(entry.description or '').strip()[:40]}）" if (entry.description or "").strip() else "")
                 for entry in context.terminology
             )
             lines.append(f"【术语表（必须严格遵守）】\n{table}")
+        if any(segment.kind == "table_cell" for segment in chunk.segments):
+            lines.append(
+                "【提示】本片段包含表格单元格（segment_id 形如 r行c列），"
+                "请结合整表的行列语义翻译，保持单元格简短、行列对应。"
+            )
         segments_payload = [
             {"segment_id": segment.segment_id, "text": segment.text}
             for segment in chunk.segments

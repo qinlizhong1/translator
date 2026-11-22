@@ -147,3 +147,44 @@ class TestFulltextPromptContext:
             "正文。", self.make_context(prev_chapter_tail=""), "deep"
         )
         assert "上一章节结尾" not in user
+
+
+class TestFulltextPromptEnrichment:
+    def test_article_title_and_domain_rendered(self):
+        manager = PolishingPromptManager()
+        ctx = PolishContext(
+            article_summary="摘要",
+            article_title="理解卷积神经网络",
+            domain="Deep Learning",
+        )
+        _, user = manager.build_fulltext_prompt("正文。", ctx, "deep")
+        assert "理解卷积神经网络" in user
+        assert "Deep Learning" in user
+
+    def test_terminology_description_rendered(self):
+        manager = PolishingPromptManager()
+        ctx = PolishContext(
+            terminology=[
+                TerminologyEntry(
+                    id="t", source_term="convolution", target_term="卷积",
+                    description="一种数学运算,非卷积包装",
+                )
+            ]
+        )
+        _, user = manager.build_fulltext_prompt("正文。", ctx, "deep")
+        assert "一种数学运算" in user
+
+
+class TestSegmentPromptDescription:
+    def test_polish_prompt_terms_carry_description(self):
+        manager = PolishingPromptManager()
+        ctx = PolishContext(
+            terminology=[
+                TerminologyEntry(
+                    id="t", source_term="cache", target_term="缓存",
+                    description="高速存储层",
+                )
+            ]
+        )
+        _, user = manager.build_polish_prompt("文本。", ctx, "standard")
+        assert "高速存储层" in user

@@ -124,6 +124,8 @@ class FulltextPolishingEngine:
 
         context = PolishContext(
             article_summary=analysis.summary,
+            article_title=analysis.article_title,
+            domain=analysis.domain,
             prev_chapter_tail=prev_polished_tail,
             terminology=self.terminology.select_for_text(
                 batch_input.text, match_target=True
