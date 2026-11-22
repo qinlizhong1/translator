@@ -176,3 +176,50 @@ async def test_editor_rows_exclude_child_nodes(service):
     assert "list" in doc_types
     assert "list_item" not in doc_types
     assert all(not row.node_type == "list_item" for row in rows)
+
+
+class _PromptRecorder(MockProvider):
+    users = []
+
+    async def translate(self, system, user):
+        _PromptRecorder.users.append(user)
+        return await super().translate(system, user)
+
+    async def complete(self, system, user, *, json_mode=True):
+        _PromptRecorder.users.append(user)
+        return await super().complete(system, user, json_mode=False)
+
+
+async def test_gui_translation_uses_persisted_terminology(service):
+    from tech_article_translator.models import TerminologyEntry
+
+    await service.upsert_terminology(
+        [TerminologyEntry(id="t-cli-1", source_term="cache line", target_term="缓存行")]
+    )
+    _PromptRecorder.users = []
+    result = await service.start_translation(
+        "# Cache\n\nThe cache line is the basic transfer unit.\n",
+        "T", None,
+        provider=_PromptRecorder(), provider_name="mock", model_name="mock",
+    )
+    assert result.failed_nodes == 0
+    joined = "\n".join(_PromptRecorder.users)
+    assert "cache line → 缓存行" in joined  # 库中术语必须进入翻译 prompt
+
+
+async def test_gui_polish_uses_persisted_terminology(service):
+    from tech_article_translator.models import TerminologyEntry
+
+    await service.upsert_terminology(
+        [TerminologyEntry(id="t-cli-2", source_term="cache line", target_term="缓存行")]
+    )
+    _PromptRecorder.users = []
+    result = await service.start_polishing(
+        "# 缓存\n\n缓存行是内存传输的基本单位,大小为 64 字节。\n",
+        "缓存", None,
+        provider=_PromptRecorder(), provider_name="mock", model_name="mock",
+        level="deep", mode="fulltext",
+    )
+    assert result.failed_nodes == 0
+    joined = "\n".join(_PromptRecorder.users)
+    assert "术语表" in joined and "cache line → 缓存行" in joined

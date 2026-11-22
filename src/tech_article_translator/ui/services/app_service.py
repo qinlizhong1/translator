@@ -113,7 +113,7 @@ class AppService:
             ]
         )
 
-    def build_manager(
+    async def build_manager(
         self,
         provider,
         provider_name: str,
@@ -122,10 +122,12 @@ class AppService:
         target_tokens: int = 3800,
         max_attempts: int = 3,
     ) -> TranslationTaskManager:
+        # 术语表必须从持久层加载:空管理器会让 825 条库中术语静默失效
+        terminology = await self.terminology_repo.to_manager()
         return TranslationTaskManager(
             provider=provider,
             db=self.db,
-            terminology_manager=TerminologyManager(),
+            terminology_manager=terminology,
             provider_name=provider_name,
             model_name=model_name,
             chunk_config=ChunkConfig(target_tokens_per_chunk=target_tokens),
@@ -172,7 +174,7 @@ class AppService:
             original_content_hash=content_hash,
         )
         doc = MarkdownParser().parse(text)
-        manager = self.build_manager(
+        manager = await self.build_manager(
             provider, provider_name, model_name, style=style, target_tokens=target_tokens
         )
         return await manager.start(
@@ -191,7 +193,7 @@ class AppService:
         progress_callback=None,
     ):
         self.active_cancel_event = cancel_event
-        manager = self.build_manager(provider, provider_name, model_name, style=style)
+        manager = await self.build_manager(provider, provider_name, model_name, style=style)
         return await manager.resume(
             article_id, cancel_event=cancel_event, progress_callback=progress_callback
         )
@@ -222,7 +224,7 @@ class AppService:
         manager = PolishingTaskManager(
             provider=provider,
             db=self.db,
-            terminology_manager=TerminologyManager(),
+            terminology_manager=await self.terminology_repo.to_manager(),
             provider_name=provider_name,
             model_name=model_name,
             chunk_config=CC(),
@@ -335,7 +337,7 @@ class AppService:
         chunks = chunker.build_chunks_for_nodes(doc, article_id, [target])
         engine = TranslationEngine(
             provider=provider,
-            terminology=TerminologyManager(),
+            terminology=await self.terminology_repo.to_manager(),
             chunk_config=chunker.config,
             engine_config=EngineConfig(style=style),
         )
@@ -504,7 +506,7 @@ class AppService:
         manager = PolishingTaskManager(
             provider=provider,
             db=self.db,
-            terminology_manager=TerminologyManager(),
+            terminology_manager=await self.terminology_repo.to_manager(),
             provider_name=provider_name,
             model_name=model_name,
             chunk_config=CC(),

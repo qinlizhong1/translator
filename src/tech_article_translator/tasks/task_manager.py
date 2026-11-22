@@ -54,7 +54,7 @@ class TranslationTaskManager:
         self,
         provider: BaseLLMProvider,
         db: Database,
-        terminology_manager: TerminologyManager | None = None,
+        terminology_manager: TerminologyManager,
         provider_name: str = "mock",
         model_name: str = "mock",
         chunk_config: ChunkConfig | None = None,
@@ -62,7 +62,8 @@ class TranslationTaskManager:
     ) -> None:
         self.provider = provider
         self.db = db
-        self.terminology = terminology_manager or TerminologyManager()
+        self.terminology = terminology_manager
+        # 必传:空默认值曾让 GUI 825 条库中术语静默失效(第五轮体检实证)
         self.provider_name = provider_name
         self.model_name = model_name
         self.chunk_config = chunk_config or ChunkConfig()

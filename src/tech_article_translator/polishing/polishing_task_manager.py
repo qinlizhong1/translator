@@ -45,7 +45,7 @@ class PolishingTaskManager:
         self,
         provider: BaseLLMProvider,
         db: Database,
-        terminology_manager: TerminologyManager | None = None,
+        terminology_manager: TerminologyManager,
         provider_name: str = "mock",
         model_name: str = "mock",
         chunk_config: ChunkConfig | None = None,
@@ -56,7 +56,8 @@ class PolishingTaskManager:
     ) -> None:
         self.provider = provider
         self.db = db
-        self.terminology = terminology_manager or TerminologyManager()
+        self.terminology = terminology_manager
+        # 必传:同 TranslationTaskManager(结构防御)
         self.provider_name = provider_name
         self.model_name = model_name
         self.chunk_config = chunk_config or ChunkConfig()
