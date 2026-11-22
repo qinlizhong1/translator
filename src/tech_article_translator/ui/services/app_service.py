@@ -196,6 +196,44 @@ class AppService:
             article_id, cancel_event=cancel_event, progress_callback=progress_callback
         )
 
+    async def resume_polishing(
+        self,
+        article_id: str,
+        provider,
+        provider_name: str,
+        model_name: str,
+        level: str | None = None,
+        mode: str = "fulltext",
+        cancel_event=None,
+        progress_callback=None,
+    ):
+        from tech_article_translator.core.config import EngineConfig as EC
+        from tech_article_translator.models import ChunkConfig as CC
+        from tech_article_translator.polishing.polishing_task_manager import (
+            PolishingTaskManager,
+        )
+        from tech_article_translator.translation.terminology_manager import (
+            TerminologyManager,
+        )
+
+        task = await self.tasks.latest_for_article(article_id)
+        resolved_level = level or getattr(task, "polishing_level", None) or "deep"
+        self.active_cancel_event = cancel_event
+        manager = PolishingTaskManager(
+            provider=provider,
+            db=self.db,
+            terminology_manager=TerminologyManager(),
+            provider_name=provider_name,
+            model_name=model_name,
+            chunk_config=CC(),
+            polishing_config=EC(),
+            level=resolved_level,
+            mode=mode,
+        )
+        return await manager.resume_polish(
+            article_id, cancel_event=cancel_event, progress_callback=progress_callback
+        )
+
     async def cancel_task(self, task_id: str) -> None:
         task = await self.tasks.get(task_id)
         if task is None:

@@ -230,25 +230,21 @@ class TasksPage(QWidget):
             NewTranslationPage,
         )
 
-        article_id = self.selected_task.article_id
         task_record = self.selected_task
-
-        def factory(provider):
-            return self.service.resume_translation(
-                article_id,
-                provider=provider,
-                provider_name=task_record.provider,
-                model_name=task_record.model,
-                cancel_event=_asyncio.Event(),
-            )
+        article_id = task_record.article_id
+        is_polish = getattr(task_record, "task_type", "translation") == "polishing"
 
         def build_then_resume():
-            from tech_article_translator.ui.pages.new_translation_page import (
-                NewTranslationPage,
-            )
-
             async def run():
                 provider = NewTranslationPage._build_provider(task_record.provider)
+                if is_polish:
+                    return await self.service.resume_polishing(
+                        article_id,
+                        provider=provider,
+                        provider_name=task_record.provider,
+                        model_name=task_record.model,
+                        cancel_event=_asyncio.Event(),
+                    )
                 return await self.service.resume_translation(
                     article_id,
                     provider=provider,
@@ -260,7 +256,10 @@ class TasksPage(QWidget):
             return run()
 
         self.bridge.submit(build_then_resume, lambda _r: self.refresh_async(), self._on_error)
-        self.notify.emit("恢复任务:已完成分段将跳过")
+        if is_polish:
+            self.notify.emit("恢复润色任务:已完成节点将跳过")
+        else:
+            self.notify.emit("恢复任务:已完成分段将跳过")
 
     def _delete_task(self) -> None:
         rows = sorted(set(index.row() for index in self.task_table.selectedIndexes()), reverse=True)

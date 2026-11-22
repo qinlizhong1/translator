@@ -97,3 +97,39 @@ class TestManagerMode:
     async def test_default_mode_is_fulltext(self, db):
         manager = make_manager(db, ModeCountingProvider(), "fulltext")
         assert manager.mode == "fulltext"
+
+
+class TestResumePolish:
+    async def test_resume_repolsishes_pending_nodes_only(self, db):
+        from tech_article_translator.models import NodeTranslationStatus
+
+        provider = ModeCountingProvider()
+        manager = make_manager(db, provider, "fulltext")
+        doc = MarkdownParser().parse(CHINESE)
+        await manager.start_polish(
+            make_article(), doc, analysis=ArticleAnalysis(article_title="t", summary="s")
+        )
+        assert provider.fulltext_calls == 1
+
+        # 模拟崩溃:一个段落未持久化
+        await db.execute(
+            "UPDATE document_nodes SET translated_content = NULL,"
+            " translation_status = 'pending'"
+            " WHERE article_id = ? AND node_type = 'paragraph'"
+            " AND id = (SELECT MIN(id) FROM document_nodes"
+            "           WHERE article_id = ? AND node_type = 'paragraph')",
+            (make_article().id, make_article().id),
+        )
+
+        provider2 = ModeCountingProvider()
+        manager2 = make_manager(db, provider2, "fulltext")
+        result = await manager2.resume_polish(make_article().id)
+
+        assert provider2.fulltext_calls == 1  # 只重跑受影响的批
+        assert result.failed_nodes == 0
+        rows = await db.fetch_all(
+            "SELECT translation_status FROM document_nodes"
+            " WHERE article_id = ? AND node_type = 'paragraph'",
+            (make_article().id,),
+        )
+        assert all(r["translation_status"] == "completed" for r in rows)
