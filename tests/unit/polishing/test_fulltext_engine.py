@@ -255,3 +255,41 @@ class TestCrossBatchContext:
         assert provider.fulltext_calls == 2
         second = provider.fulltext_users[1]
         assert "第一章的完整内容在此说明清楚" in second  # 上一批润色尾部注入
+
+
+class TestStructuredNodePolish:
+    DOC = (
+        "# 中文标题甲\n\n第一段的完整内容在此。\n\n"
+        "- 缓存是一种保存数据的计算机技术。\n"
+        "- 缓存让数据离处理器更加接近。\n"
+    )
+
+    async def test_list_polished_after_graft(self):
+        provider = HybridProvider([ECHO])
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(self.DOC)
+
+        result = await engine.polish_document(doc, make_analysis())
+
+        lists = [n for n in doc.top_level_nodes if n.node_type.value == "list"]
+        assert lists, "fixture must contain a top-level list"
+        assert lists[0].translated_content is not None  # 列表也被润色
+        assert provider.node_calls == 1
+        assert lists[0].translation_status.value == "completed"
+
+    async def test_resume_polishes_missing_structured_nodes(self):
+        provider = HybridProvider([ECHO])
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(self.DOC)
+        for node in doc.top_level_nodes:
+            if node.node_type.value in ("heading", "paragraph"):
+                node.translated_content = node.raw
+                node.translation_status = NodeTranslationStatus.COMPLETED
+        # 模拟崩溃:列表未润色
+
+        result = await engine.polish_document(doc, make_analysis())
+
+        assert provider.fulltext_calls == 0  # 活节点已完成,不重跑全文
+        assert provider.node_calls == 1  # 但列表补润色
+        lists = [n for n in doc.top_level_nodes if n.node_type.value == "list"]
+        assert lists[0].translated_content is not None

@@ -55,10 +55,18 @@ class ScriptedFulltextProvider(MockProvider):
     def __init__(self):
         super().__init__()
         self.outputs = list(SCRIPTED_OUTPUTS)
-        self.calls = 0
+        self.calls = 0  # 全文批调用数
+        self.node_calls = 0  # 结构化节点补润色调用数
 
     async def complete(self, system, user, *, json_mode=True):
-        assert "【待润色章节全文】" in user, "fulltext mode must batch the section"
+        if "【待润色章节全文】" not in user:
+            # 结构化节点(表格)补润色:回显待润色段落
+            self.node_calls += 1
+            marker = "【待润色段落】\n"
+            idx = user.find(marker)
+            text = user[idx + len(marker):] if idx >= 0 else user
+            end = text.find("请直接输出")
+            return text[:end].strip() if end > 0 else text.strip()
         self.calls += 1
         return self.outputs.pop(0)
 
@@ -98,9 +106,12 @@ async def test_fulltext_polish_end_to_end(db, tmp_path):
 
     assert result.failed_nodes == 0
     assert provider.calls == 2  # 引言批 + 缓存行批(frontmatter 无活节点不调用)
+    assert provider.node_calls == 2  # 表格 + 图片 alt 补润色
 
     nodes = {n.node_id: n for n in doc.nodes}
     by_type = {}
+    # 表格经逐段引擎补润色后也有译文(原始字节结构不变,内容同形回显)
+
     for n in doc.top_level_nodes:
         by_type.setdefault(n.node_type.value, []).append(n)
 
@@ -109,11 +120,13 @@ async def test_fulltext_polish_end_to_end(db, tmp_path):
     assert code.raw == "```python\nx = cache.get(\"k\")\n```\n"
     assert code.translated_content is None
     table = by_type["table"][0]
-    assert "| L1 | 4 |" in table.raw and table.translated_content is None
+    assert "| L1 | 4 |" in table.raw
+    assert table.translated_content is not None  # 结构化节点补润色
     math = by_type["math_block"][0]
     assert math.raw == "$$L = f(s)$$\n" and math.translated_content is None
     image = by_type["image"][0]
-    assert "images/a.png" in image.raw and image.translated_content is None
+    assert "images/a.png" in image.raw
+    assert image.translated_content is not None  # 图片 alt 补润色
     frontmatter = by_type["yaml_front_matter"][0]
     assert frontmatter.translated_content is None
 
@@ -160,4 +173,5 @@ async def test_fulltext_polish_end_to_end(db, tmp_path):
         article, reloaded, analysis=ArticleAnalysis(article_title="t", summary="s")
     )
     assert provider2.calls == 0
+    assert provider2.node_calls == 0
     assert result2.polished_nodes == 0

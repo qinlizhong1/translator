@@ -88,13 +88,28 @@ class FulltextPolishingEngine:
         batch_input = build_batch_input(batch, self.protector)
         for node in batch_input.skipped_nodes:
             node.translation_status = NodeTranslationStatus.SKIPPED
+        live_ids = {n.node_id for n in batch_input.live_nodes}
+        skipped_ids = {n.node_id for n in batch_input.skipped_nodes}
+        # 列表/表格/引用块:全文重写时按占位符透传,这里经逐段引擎补润色
+        structured = [
+            n
+            for n in batch.nodes
+            if n.node_id not in live_ids
+            and n.node_id not in skipped_ids
+            and n.is_translatable
+            and not n.is_manually_edited
+        ]
+
         if not batch_input.live_nodes:
+            await self._polish_structured(structured, doc, analysis, on_chunk_done, result)
             return ""
 
         if all(
             n.translated_content is not None for n in batch_input.live_nodes
         ):
-            return self._live_tail(batch_input.live_nodes)  # resume: 该批已完成
+            # resume:活节点已完成,但崩溃前可能没来得及补润色结构化节点
+            await self._polish_structured(structured, doc, analysis, on_chunk_done, result)
+            return self._live_tail(batch_input.live_nodes)
 
         if any(n.is_manually_edited for n in batch_input.live_nodes):
             # 人工定稿批整体跳过:不发 outcome(manager guard_only 谓词
@@ -146,6 +161,7 @@ class FulltextPolishingEngine:
             await self._fallback_per_node(
                 doc, batch_input, analysis, on_chunk_done, result, last_issues
             )
+            await self._polish_structured(structured, doc, analysis, on_chunk_done, result)
             return self._live_tail(batch_input.live_nodes)
 
         try:
@@ -155,6 +171,7 @@ class FulltextPolishingEngine:
             await self._fallback_per_node(
                 doc, batch_input, analysis, on_chunk_done, result, [str(error)]
             )
+            await self._polish_structured(structured, doc, analysis, on_chunk_done, result)
             return self._live_tail(batch_input.live_nodes)
 
         for update in updates:
@@ -169,7 +186,27 @@ class FulltextPolishingEngine:
                 awaitable = on_chunk_done(node, outcome)
                 if hasattr(awaitable, "__await__"):
                     await awaitable
+        await self._polish_structured(structured, doc, analysis, on_chunk_done, result)
         return self._live_tail(batch_input.live_nodes)
+
+    async def _polish_structured(
+        self, nodes, doc, analysis, on_chunk_done, result
+    ) -> None:
+        """列表/表格/引用块经逐段引擎补润色(含 L1/长度比 guard),
+        幂等:已有译文的节点跳过(resume 安全)。"""
+        pending = [n for n in nodes if n.translated_content is None]
+        if not pending:
+            return
+        engine = PolishingEngine(
+            provider=self.provider, terminology=self.terminology, level=self.level
+        )
+        structured_result = await engine.polish_nodes(
+            pending, doc, analysis, on_chunk_done
+        )
+        result.outcomes.extend(structured_result.outcomes)
+        result.polished_nodes += structured_result.polished_nodes
+        result.failed_nodes += structured_result.failed_nodes
+        result.guard_rejections += structured_result.guard_rejections
 
     @staticmethod
     def _live_tail(live_nodes, limit: int = 400) -> str:
