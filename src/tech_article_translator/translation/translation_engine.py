@@ -203,6 +203,7 @@ class TranslationEngine:
     ) -> ChunkOutcome:
         attempts = 0
         issues: list[str] = []
+        retry_feedback: list[str] = []
         chunk.translation_status = ChunkStatus.PROCESSING
         self._mark_nodes(doc, chunk, NodeTranslationStatus.TRANSLATING)
 
@@ -212,11 +213,20 @@ class TranslationEngine:
                 await self.rate_limiter.acquire()
             context = self._build_context(chunk, doc, analysis, previous_context)
             system, user = PROMPT_MANAGER.build_translation(chunk, context)
+            if retry_feedback:
+                user = (
+                    user
+                    + "\n\n【上次输出未通过校验,问题如下,请修正后重新输出】\n- "
+                    + "\n- ".join(retry_feedback)
+                )
             try:
                 raw = await self.provider.translate(system, user)
                 parsed = parse_translation_response(raw, chunk)
             except ProviderError as error:
                 issues.append(f"attempt{attempts}:{error.kind.value}:{error}")
+                if error.kind == ProviderErrorKind.INVALID_RESPONSE:
+                    # 输出本身非法(JSON 拆不开)——重试时把错误反馈给模型
+                    retry_feedback = [f"上次输出不是合法 JSON:{str(error)[:180]}"]
                 decision = self.retry_policy.decide(error, attempts)
                 if decision.action == "abort":
                     issues.append(f"abort:{error.kind.value}")
@@ -234,6 +244,7 @@ class TranslationEngine:
                 continue
             except TranslationAppError as error:
                 issues.append(f"attempt{attempts}:parse:{error}")
+                retry_feedback = [f"输出不是合法 JSON({error})"]
                 decision = self.retry_policy.decide(None, attempts, had_issues=True)
                 if decision.action == "fail":
                     break
@@ -247,6 +258,7 @@ class TranslationEngine:
                 self._mark_nodes(doc, chunk, NodeTranslationStatus.COMPLETED)
                 return ChunkOutcome(chunk.chunk_id, ChunkStatus.COMPLETED, attempts, issues)
             issues.extend(f"attempt{attempts}:{item}" for item in apply_issues)
+            retry_feedback = list(apply_issues)
             decision = self.retry_policy.decide(None, attempts, had_issues=True)
             if decision.action == "fail":
                 break

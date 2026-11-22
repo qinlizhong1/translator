@@ -181,3 +181,59 @@ class TestLongArticles:
                                    chapter_batch_tokens=200)
         await analyzer.analyze(long_doc(chapters=3))
         assert "【章节 ID】ch001" in provider.analysis_calls[0]
+
+
+class TestAnalysisSanitization:
+    DOC = "# 真实标题\n\n第一段正文内容,讲述缓存的概念。\n\n## 小节\n\n更多内容在此展开说明。\n"
+
+    def _analyzer(self, junk_title):
+        from tech_article_translator.translation.analyzer import ArticleAnalyzer
+
+        class JunkProvider:
+            config = type("C", (), {"concurrency": 1})()
+
+            async def analyze_article(self, system, user):
+                import json
+
+                return json.dumps(
+                    {
+                        "article_title": junk_title,
+                        "domain": "X",
+                        "summary": "s",
+                        "translation_style": "professional",
+                        "chapters": [],
+                        "terminology": [],
+                    },
+                    ensure_ascii=False,
+                )
+
+        return ArticleAnalyzer(provider=JunkProvider())
+
+    async def test_image_markdown_title_replaced_by_first_heading(self):
+        analyzer = self._analyzer("![一个标题](https://substackcdn.com/x)")
+        analysis = await analyzer.analyze(
+            __import__("tech_article_translator.parsers", fromlist=["MarkdownParser"]).MarkdownParser().parse(self.DOC)
+        )
+        assert analysis.article_title == "真实标题"
+
+    async def test_empty_title_falls_back_to_heading(self):
+        analyzer = self._analyzer("")
+        analysis = await analyzer.analyze(
+            __import__("tech_article_translator.parsers", fromlist=["MarkdownParser"]).MarkdownParser().parse(self.DOC)
+        )
+        assert analysis.article_title == "真实标题"
+
+    async def test_good_title_kept(self):
+        analyzer = self._analyzer("模型给的好标题")
+        analysis = await analyzer.analyze(
+            __import__("tech_article_translator.parsers", fromlist=["MarkdownParser"]).MarkdownParser().parse(self.DOC)
+        )
+        assert analysis.article_title == "模型给的好标题"
+
+
+def test_analysis_prompt_is_language_neutral():
+    from tech_article_translator.translation.prompt_manager import PROMPT_MANAGER
+
+    system, _ = PROMPT_MANAGER.build_analysis("t", "body", ["ch000"])
+    assert "英文技术文章" not in system
+    assert "中文译文" in system or "语言" in system

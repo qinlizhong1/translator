@@ -199,3 +199,49 @@ class TestTail:
 
         text = "没有任何句读符号的连续文本内容"
         assert TranslationEngine._tail(text, 6) == "连续文本内容"
+
+
+class TestRetryFeedback:
+    async def test_parse_failure_feedback_appended_to_retry_prompt(self):
+        import json
+
+        from tech_article_translator.parsers import MarkdownParser
+        from tech_article_translator.translation.translation_engine import (
+            TranslationEngine,
+        )
+
+        users = []
+        fail_once = {"done": False}
+
+        class FlakyProvider(MockProvider):
+            async def translate(self, system, user):
+                users.append(user)
+                if not fail_once["done"]:
+                    fail_once["done"] = True
+                    return "这不是 JSON"
+                # 从 prompt 中的 JSON 载荷提取 segment_id(标记定位)
+                marker = "【待翻译片段】\n"
+                payload_text = user[user.find(marker) + len(marker):]
+                payload = json.loads(payload_text[: payload_text.rfind("]") + 1])
+                return json.dumps(
+                    {
+                        "chunk_id": payload[0]["segment_id"].split("#")[0]
+                        if "#" in payload[0]["segment_id"]
+                        else "c001",
+                        "translations": [
+                            {"segment_id": item["segment_id"], "translated_text": "译文内容。"}
+                            for item in payload
+                        ],
+                        "issues": [],
+                    },
+                    ensure_ascii=False,
+                )
+
+        engine = TranslationEngine(provider=FlakyProvider(), terminology=TerminologyManager())
+        doc = MarkdownParser().parse("# T\n\nHello world again.\n")
+        result = await engine.translate_document(doc, None, article_id="a-rf")
+
+        assert result.completed_nodes >= 1
+        assert len(users) == 2
+        assert "上次输出" in users[1]
+        assert "JSON" in users[1] or "json" in users[1]

@@ -39,7 +39,7 @@ class ArticleAnalyzer:
         chapters = self._chapter_texts(doc)
         total_tokens = sum(tokens for _, _, tokens, _ in chapters)
         if total_tokens <= self.chapter_batch_tokens:
-            return await self._analyze_group(chapters)
+            return self._sanitized(await self._analyze_group(chapters), doc)
 
         groups = self._pack_groups(chapters)
         semaphore = asyncio.Semaphore(max(1, self.provider.config.concurrency))
@@ -49,7 +49,22 @@ class ArticleAnalyzer:
                 return await self._analyze_group(group)
 
         results = await asyncio.gather(*(run(group) for group in groups))
-        return await self._merge(results)
+        return self._sanitized(await self._merge(results), doc)
+
+    @staticmethod
+    def _sanitized(analysis: ArticleAnalysis, doc: ParsedDocument) -> ArticleAnalysis:
+        """模型偶尔把图片/链接行当标题(实测:article_title 为 ![..](..))。
+        标题被污染或缺失时回退到解析器给出的首个标题——它来自真实
+        heading 节点,不可能被污染。"""
+        title = (analysis.article_title or "").strip()
+        if title and not title.startswith("!") and not title.startswith("http"):
+            return analysis
+        fallback = next(
+            (c.title.strip() for c in doc.chapters if c.title.strip()), ""
+        )
+        if fallback:
+            analysis = analysis.model_copy(update={"article_title": fallback})
+        return analysis
 
     def _chapter_texts(self, doc: ParsedDocument) -> list[tuple[str, str, int, str]]:
         """Return (chapter_id, title, token_estimate, raw_text) per chapter."""

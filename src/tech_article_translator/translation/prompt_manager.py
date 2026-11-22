@@ -119,11 +119,11 @@ class PromptManager:
         chapter_ids: list[str] | None = None,
     ) -> tuple[str, str]:
         system = (
-            "你是技术文档分析专家。请分析给出的英文技术文章章节，"
-            "提取主题、技术领域、摘要和重要术语。只输出 JSON。"
+            "你是技术文档分析专家。请分析给出的技术文章章节（可能是英文原文，"
+            "也可能是中文译文），提取主题、技术领域、摘要和重要术语。只输出 JSON。"
         )
         contract = {
-            "article_title": "文章标题（若章节中可见，否则给出最合理推断）",
+            "article_title": "文章标题（取正文第一个 Markdown 标题；禁止使用图片、链接等非标题内容；找不到才推断）",
             "domain": "技术领域",
             "summary": "内容摘要",
             "translation_style": "建议翻译风格，从 professional/natural/faithful/popular 中选择",
