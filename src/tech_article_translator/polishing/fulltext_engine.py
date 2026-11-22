@@ -59,6 +59,7 @@ class FulltextPolishingEngine:
         doc: ParsedDocument,
         analysis: ArticleAnalysis | None,
         on_chunk_done=None,
+        cancel_event=None,
     ) -> PolishResult:
         result = PolishResult()
         if analysis is None:
@@ -68,6 +69,9 @@ class FulltextPolishingEngine:
             doc.top_level_nodes, self.estimator, self.max_batch_tokens
         )
         for batch in batches:
+            if cancel_event is not None and cancel_event.is_set():
+                result.aborted_reason = result.aborted_reason or "cancelled"
+                break
             await self._polish_batch(doc, batch, analysis, on_chunk_done, result)
         return result
 

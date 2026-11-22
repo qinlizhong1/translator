@@ -156,3 +156,44 @@ class TestPolishNodes:
         ]
         assert untouched
         assert all(n.translated_content is None for n in untouched)
+
+
+class TestCancel:
+    async def test_cancel_before_start_skips_everything(self):
+        import asyncio
+
+        calls = []
+
+        class Counting(PassThroughMock):
+            async def complete(self, system, user, *, json_mode=True):
+                calls.append(user)
+                return await super().complete(system, user)
+
+        engine = make_engine(Counting())
+        doc = MarkdownParser().parse(CHINESE_DOC)
+        event = asyncio.Event()
+        event.set()
+
+        result = await engine.polish_document(doc, make_analysis(), cancel_event=event)
+
+        assert calls == []
+        assert result.aborted_reason == "cancelled"
+        assert result.polished_nodes == 0
+
+    async def test_cancel_midway_stops_remaining_nodes(self):
+        import asyncio
+
+        event = asyncio.Event()
+
+        class CancelAfterFirst(PassThroughMock):
+            async def complete(self, system, user, *, json_mode=True):
+                event.set()
+                return await super().complete(system, user)
+
+        engine = make_engine(CancelAfterFirst())
+        doc = MarkdownParser().parse(CHINESE_DOC)
+
+        result = await engine.polish_document(doc, make_analysis(), cancel_event=event)
+
+        assert result.aborted_reason == "cancelled"
+        assert result.polished_nodes == 1  # 第一个节点完成后取消,其余不再调用

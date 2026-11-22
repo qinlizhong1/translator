@@ -79,8 +79,11 @@ class PolishingEngine:
         doc: ParsedDocument,
         analysis: ArticleAnalysis | None,
         on_chunk_done: Callable | None = None,
+        cancel_event=None,
     ) -> PolishResult:
-        return await self.polish_nodes(doc.top_level_nodes, doc, analysis, on_chunk_done)
+        return await self.polish_nodes(
+            doc.top_level_nodes, doc, analysis, on_chunk_done, cancel_event
+        )
 
     async def polish_nodes(
         self,
@@ -88,6 +91,7 @@ class PolishingEngine:
         doc: ParsedDocument,
         analysis: ArticleAnalysis | None,
         on_chunk_done: Callable | None = None,
+        cancel_event=None,
     ) -> PolishResult:
         """Polish the given node objects in place (subset of the doc's
         top-level nodes); reused by the fulltext engine as fallback."""
@@ -99,6 +103,9 @@ class PolishingEngine:
         terminology = self.terminology.list_entries()
 
         for node in nodes:
+            if cancel_event is not None and cancel_event.is_set():
+                result.aborted_reason = result.aborted_reason or "cancelled"
+                break
             index = next(
                 (i for i, n in enumerate(top_nodes) if n.node_id == node.node_id), 0
             )

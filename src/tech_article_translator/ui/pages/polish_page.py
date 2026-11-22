@@ -229,6 +229,7 @@ class PolishPage(QWidget):
                     context_window=context_window,
                     source_url=source_url,
                     mode=mode,
+                    cancel_event=asyncio.Event(),
                 )
                 if isinstance(dup, dict) if "dup" in dir() else False:
                     return dup

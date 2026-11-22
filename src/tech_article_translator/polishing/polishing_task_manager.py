@@ -127,7 +127,7 @@ class PolishingTaskManager:
                 progress_callback(node, outcome)
 
         result = await engine.polish_document(
-            doc, analysis, on_chunk_done=on_node_done
+            doc, analysis, on_chunk_done=on_node_done, cancel_event=cancel_event
         )
 
         # heading 保护拒绝是设计行为(L1/heading 校验),不导致任务失败;

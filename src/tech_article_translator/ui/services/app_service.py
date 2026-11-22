@@ -428,6 +428,8 @@ class AppService:
             PolishingTaskManager,
         )
 
+        self.active_cancel_event = cancel_event
+
         content_hash = compute_content_hash(text)
         article = Article(
             id=f"p-{content_hash[:12]}",

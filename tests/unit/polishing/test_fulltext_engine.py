@@ -195,3 +195,35 @@ class TestFulltextEngine:
             n for n in doc.top_level_nodes if n.node_type.value == "paragraph"
         ]
         assert all(p.translated_content and p.translated_content.strip() for p in paras)
+
+
+class TestFulltextCancel:
+    async def test_cancel_between_batches(self):
+        import asyncio
+
+        markdown = (
+            "# 中文标题甲\n\n第一段完整内容在此说明。\n\n"
+            "## 第二节标题乙\n\n第二段完整内容在此说明。\n"
+        )
+        event = asyncio.Event()
+
+        class CancelAfterFirstBatch(HybridProvider):
+            def __init__(self):
+                super().__init__([ECHO, ECHO])
+
+            async def complete(self, system, user, *, json_mode=True):
+                result = await super().complete(system, user)
+                if FULLTEXT_MARKER in user:
+                    event.set()
+                return result
+
+        provider = CancelAfterFirstBatch()
+        engine = make_engine(provider)
+        doc = MarkdownParser().parse(markdown)
+
+        result = await engine.polish_document(
+            doc, make_analysis(), cancel_event=event
+        )
+
+        assert result.aborted_reason == "cancelled"
+        assert provider.fulltext_calls == 1  # 第二批(H2)不再调用
