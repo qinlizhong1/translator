@@ -102,20 +102,26 @@ class TranslationTaskManager:
             await self.checkpoints.save_analysis(article.id, analysis)
 
         await self._set_status(task, TranslationTaskStatus.READY)
-        chunks = TranslationEngine(
-            provider=self.provider,
-            terminology=self.terminology,
-            chunk_config=self.chunk_config,
-            engine_config=self.engine_config,
-        ).chunker.build_chunks(doc, article.id)
-        await self.chunks.replace_for_article(article.id, chunks)
-        task.total_chunks = len(chunks)
-        await self._set_status(task, TranslationTaskStatus.TRANSLATING)
+        try:
+            chunks = TranslationEngine(
+                provider=self.provider,
+                terminology=self.terminology,
+                chunk_config=self.chunk_config,
+                engine_config=self.engine_config,
+            ).chunker.build_chunks(doc, article.id)
+            await self.chunks.replace_for_article(article.id, chunks)
+            task.total_chunks = len(chunks)
+            await self._set_status(task, TranslationTaskStatus.TRANSLATING)
 
-        return await self._execute(
-            task, doc, chunks, analysis, previous_context_seed="", cancel_event=cancel_event,
-            progress_callback=progress_callback,
-        )
+            return await self._execute(
+                task, doc, chunks, analysis, previous_context_seed="",
+                cancel_event=cancel_event, progress_callback=progress_callback,
+            )
+        except Exception as error:
+            task.status = TranslationTaskStatus.FAILED
+            task.error_message = f"{type(error).__name__}:{error}"[:500]
+            await self.tasks.update(task)
+            raise
 
     async def resume(
         self,

@@ -126,9 +126,13 @@ class PolishingTaskManager:
             if progress_callback:
                 progress_callback(node, outcome)
 
-        result = await engine.polish_document(
-            doc, analysis, on_chunk_done=on_node_done, cancel_event=cancel_event
-        )
+        try:
+            result = await engine.polish_document(
+                doc, analysis, on_chunk_done=on_node_done, cancel_event=cancel_event
+            )
+        except Exception as error:
+            await self._fail_task(task, error)
+            raise
 
         # heading 保护拒绝是设计行为(L1/heading 校验),不导致任务失败;
         # 只有引擎异常(API 错误等)导致的 failed 才算失败
@@ -230,6 +234,11 @@ class PolishingTaskManager:
             done = task.completed_chunks + (row["s"] or 0)
             task.progress = done / task.total_chunks if task.total_chunks else 0
             await self.tasks.update(task)
+
+    async def _fail_task(self, task: TranslationTaskRecord, error: Exception) -> None:
+        task.status = TranslationTaskStatus.FAILED
+        task.error_message = f"{type(error).__name__}:{error}"[:500]
+        await self.tasks.update(task)
 
     async def _save_task(self, task: TranslationTaskRecord, status: TranslationTaskStatus) -> None:
         task.status = status
