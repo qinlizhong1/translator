@@ -177,3 +177,30 @@ class TestSegments:
         assert [c.sequence for c in chunks] == list(range(1, len(chunks) + 1))
         assert len({c.chunk_id for c in chunks}) == len(chunks)
         assert all(c.article_id == ARTICLE_ID for c in chunks)
+
+
+class TestOutputBudgetCoupling:
+    def test_target_capped_by_half_output_budget(self):
+        """分段目标必须受输出预算约束(中文输出 token 可达输入的约 2 倍,
+        估算按 max_output_tokens//2 封顶),否则满载 chunk 必然 OUTPUT_TRUNCATED。
+        默认 8192//2=4096 > 3800,默认行为不变。"""
+        from tech_article_translator.models import ChunkConfig
+        from tech_article_translator.parsers import MarkdownParser
+        from tech_article_translator.providers.tokens import TokenEstimator
+        from tech_article_translator.translation.chunker import Chunker
+
+        paragraph = "word " * 60  # ~300 chars ≈ 75 tokens
+        markdown = "\n\n".join([f"# T\n\n{paragraph}"] + [paragraph] * 30) + "\n"
+        doc = MarkdownParser().parse(markdown)
+        chunker = Chunker(
+            ChunkConfig(target_tokens_per_chunk=3800, max_output_tokens=2000)
+        )
+        chunks = chunker.build_chunks(doc, "a-couple")
+        assert len(chunks) > 1
+        estimator = TokenEstimator()
+        for chunk in chunks:
+            if len(chunk.source_node_ids) > 1:  # 单节点是不可拆单元,允许超限
+                assert chunk.estimated_input_tokens <= 1000, (
+                    f"chunk {chunk.chunk_id} over half-output budget: "
+                    f"{chunk.estimated_input_tokens}"
+                )

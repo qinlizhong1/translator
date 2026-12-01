@@ -84,3 +84,24 @@ class TestRebuild:
         del original["n0042#r2c1"]
         with pytest.raises(TableStructureError):
             TableCodec().rebuild(node, original)
+
+
+class TestPipeInsideCodeSpan:
+    def test_rebuild_tolerates_pipes_inside_code_spans(self):
+        """GFM 规定代码段内的 | 不是列分隔符;当前实现按裸 | 切列,
+        导致这种表格永远翻译失败(row width mismatch)。"""
+        from tech_article_translator.models import DocumentNode, NodeType
+        from tech_article_translator.translation.table_codec import TableCodec
+        from tech_article_translator.parsers import MarkdownParser
+
+        raw = "| a | b |\n|---|---|\n| `x|y` | plain |\n"
+        node = next(
+            n for n in MarkdownParser().parse(raw).nodes
+            if n.node_type == NodeType.TABLE
+        )
+        cells = {
+            segment.segment_id: segment.text
+            for segment in TableCodec().extract(node)  # identity translations
+        }
+        rebuilt = TableCodec().rebuild(node, cells)
+        assert rebuilt == raw

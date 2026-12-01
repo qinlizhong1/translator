@@ -10,6 +10,8 @@ from tech_article_translator.models import DocumentNode, TranslatableSegment
 
 
 def _unescaped_pipe_positions(body: str) -> list[int]:
+    # 与 markdown-it 的表格切分保持一致:代码段内的 | 同样是分隔符
+    # (GFM 规定只有 \| 才是字面管道符),否则 grid 与 raw 边界错位
     return [
         i
         for i, char in enumerate(body)
@@ -30,6 +32,7 @@ class _Row:
             raise TableStructureError(f"table row lacks pipe delimiters: {body!r}")
         self.prefix = body[: pipes[0]]
         self.suffix = body[pipes[-1] + 1 :]
+        self.tail = ""  # 截断保留的原始尾部(含起始管道符)
         self.cells: list[tuple[str, str, str]] = []
         for start, end in zip(pipes, pipes[1:]):
             content = body[start + 1 : end]
@@ -37,10 +40,20 @@ class _Row:
             leading = content[: len(content) - len(content.lstrip())]
             trailing = content[len(leading) + len(stripped) :]
             self.cells.append((leading, stripped, trailing))
+        self._body = body
+        self._pipes = pipes
 
     @property
     def width(self) -> int:
         return len(self.cells)
+
+    def truncate_to(self, columns: int) -> None:
+        """GFM:超出表头宽度的单元格被渲染器忽略。丢弃多余单元格的
+        结构化处理,但原样保留其字节,保证不丢内容。"""
+        if columns >= self.width:
+            return
+        self.tail = self._body[self._pipes[columns]:]
+        self.cells = self.cells[:columns]
 
     def replace(self, column: int, text: str) -> None:
         leading, _, trailing = self.cells[column]
@@ -48,6 +61,8 @@ class _Row:
 
     def render(self) -> str:
         inner = "|".join(f"{lead}{text}{trail}" for lead, text, trail in self.cells)
+        if self.tail:
+            return f"{self.prefix}|{inner}{self.tail}{self.ending}"
         return f"{self.prefix}|{inner}|{self.suffix}{self.ending}"
 
 
@@ -84,7 +99,10 @@ class TableCodec:
             grid_row = line_index if line_index == 0 else line_index - 1
             row = _Row(raw_line)
             cells = grid[grid_row]
-            if row.width != len(cells):
+            if row.width > len(cells):
+                # 宽于表头的行:渲染器本就忽略多余单元格,保留其原始字节
+                row.truncate_to(len(cells))
+            elif row.width < len(cells):
                 raise TableStructureError(
                     f"table {node.node_id} row {grid_row}: "
                     f"expected {len(cells)} columns, raw has {row.width}"

@@ -96,3 +96,39 @@ class TestRestore:
         fake_translation = f"⟦P0⟧ 把数据存储在 {p.protected_text.split(' and ')[1]}" if " and " in p.protected_text else p.protected_text
         result = PROTECTOR.restore(p.protected_text, p.placeholders)
         assert result.ok and result.text == text
+
+
+class TestInlineFidelityRoundTrip:
+    """protect → identity translation → restore 必须还原原始字节:
+    这些结构丢失会改变语义(删除线)或结构(链接 title/硬换行)。"""
+
+    def _round_trip(self, text):
+        protector = InlineProtector()
+        protected = protector.protect(text)
+        restoration = protector.restore(protected.protected_text, protected.placeholders)
+        return restoration
+
+    def test_strikethrough_markers_survive(self):
+        result = self._round_trip("correct ~~wrong statement~~ version")
+        assert result.ok, result
+        assert result.text == "correct ~~wrong statement~~ version"
+
+    def test_link_title_survives(self):
+        result = self._round_trip('See [docs](https://example.com "Official Docs") here.')
+        assert result.ok, result
+        assert result.text == 'See [docs](https://example.com "Official Docs") here.'
+
+    def test_hard_break_survives(self):
+        result = self._round_trip("line one  \nline two")
+        assert result.ok, result
+        assert result.text == "line one  \nline two"
+
+    def test_angle_autolink_stays_a_link(self):
+        result = self._round_trip("go <https://example.com> now")
+        assert result.ok, result
+        assert "<https://example.com>" in result.text
+
+    def test_same_text_link_stays_a_link(self):
+        result = self._round_trip("go to [https://example.com](https://example.com) ok")
+        assert result.ok, result
+        assert "<https://example.com>" in result.text

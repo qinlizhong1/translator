@@ -69,6 +69,7 @@ class ReportGenerator:
                     "status": outcome.status.value,
                     "attempts": outcome.attempts,
                     "issues": outcome.issues,
+                    "diagnostics": getattr(outcome, "diagnostics", []),
                 }
                 for outcome in (outcomes or [])
             ],

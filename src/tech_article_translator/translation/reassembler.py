@@ -22,6 +22,13 @@ def reassemble(doc: ParsedDocument) -> str:
         content = (
             node.translated_content if node.translated_content is not None else node.raw
         )
+        if node.translated_content == "":
+            # 全文润色合并段落时被吸收的节点:整段从输出中消失,
+            # 连带吞掉紧随的一行空行,避免残留连续空行
+            cursor = node.line_end
+            if cursor < len(lines) and not lines[cursor].strip():
+                cursor += 1
+            continue
         content_lines = content.splitlines(keepends=True)
         last_original = lines[node.line_end - 1] if node.line_end > 0 else ""
         if last_original.endswith("\r\n"):

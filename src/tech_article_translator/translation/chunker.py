@@ -71,8 +71,12 @@ class Chunker:
         chunks: list[TranslationChunk] = []
         current_nodes: list[DocumentNode] = []
         current_tokens = 0
+        # 中文输出 token 约为英文输入 token 的 2 倍:目标必须同时受
+        # 输入上限与输出预算(取半)约束,否则满载 chunk 必然截断
         effective_target = min(
-            self.config.target_tokens_per_chunk, self.config.max_input_tokens
+            self.config.target_tokens_per_chunk,
+            self.config.max_input_tokens,
+            max(1, self.config.max_output_tokens // 2),
         )
 
         def close_chunk() -> None:

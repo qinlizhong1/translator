@@ -21,8 +21,10 @@ _EMPHASIS_MARKERS = {
     "em_close": "*",
     "strong_open": "**",
     "strong_close": "**",
-    "del_open": "~~",
-    "del_close": "~~",
+    # markdown-it 的删除线是 s_open/s_close(<s> 元素);写成 del_* 永不命中,
+    # ~~删除内容~~ 的标记会被静默丢掉,语义反转
+    "s_open": "~~",
+    "s_close": "~~",
 }
 
 _SELF_CONTAINED = {"code_inline", "math_inline", "math_block", "footnote_ref", "autolink"}
@@ -101,16 +103,22 @@ class InlineProtector:
             elif kind == "link_open":
                 close = self._find_close(tokens, i, "link_close")
                 href = token.attrs.get("href", "")
+                title = token.attrs.get("title") or ""
                 inner = self._render(tokens, i + 1, close, add_ph)
                 if inner.strip() == href:
-                    out.append(add_ph(href))
+                    # 两种来源都会归一到这里:尖角自动链接与 [url](url)。
+                    # 用尖角形式还原,CommonMark 才能继续解析为链接
+                    out.append(add_ph(f"<{href}>"))
                 else:
-                    out.append(f"[{inner}]({add_ph(href)})")
+                    destination = href + (f' "{title}"' if title else "")
+                    out.append(f"[{inner}]({add_ph(destination)})")
                 i = close
             elif kind in _EMPHASIS_MARKERS:
                 out.append(_EMPHASIS_MARKERS[kind])
             elif kind in ("softbreak", "hardbreak"):
-                out.append("\n")
+                # 硬换行(行尾双空格/反斜杠)在 token 里已丢掉原始形态,
+                # 用规范形式 "  \n" 还原,保持换行语义不丢
+                out.append("  \n" if kind == "hardbreak" else "\n")
             elif kind == "footnote_block_open":
                 pass
             i += 1

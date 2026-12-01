@@ -7,6 +7,7 @@ engine never lets model output overwrite code/math/URLs directly.
 
 import asyncio
 import logging
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -22,10 +23,12 @@ from tech_article_translator.models import (
     ArticleAnalysis,
     ChunkConfig,
     ChunkStatus,
+    ChunkTranslationResult,
     DocumentNode,
     NodeType,
     NodeTranslationStatus,
     ParsedDocument,
+    SegmentTranslation,
     TranslationChunk,
 )
 from tech_article_translator.providers.base import BaseLLMProvider
@@ -44,6 +47,14 @@ from tech_article_translator.translation.terminology_manager import TerminologyM
 
 logger = logging.getLogger("tech_article_translator.translation.engine")
 
+_SENTENCE_SUFFIX_RE = re.compile(r"#s(\d+)$")
+
+
+def _segment_order_key(segment):
+    """Numeric order for #sN sentence parts (string sort puts #s10 before #s2)."""
+    match = _SENTENCE_SUFFIX_RE.search(segment.segment_id)
+    return (segment.node_id, int(match.group(1)) if match else -1)
+
 ChunkCallback = "Callable[[TranslationChunk, ChunkOutcome], Awaitable[None]]"
 
 
@@ -53,6 +64,21 @@ class ChunkOutcome:
     status: ChunkStatus
     attempts: int
     issues: list[str] = field(default_factory=list)
+    # 容忍类解析诊断(chunk_id 不一致、空源段的空译、被丢弃的未知 segment):
+    # 只进报告,不进 error_message —— 成功的 chunk 不携带"错误信息"
+    diagnostics: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _SubAttempt:
+    """一次子块尝试的结果:restored 成功 / resplit 需缩段 / aborted 中止 / 其余失败。"""
+
+    attempts: int = 0
+    issues: list[str] = field(default_factory=list)
+    diagnostics: list[str] = field(default_factory=list)
+    restored: dict[str, str] | None = None
+    resplit: str | None = None
+    aborted: str | None = None
 
 
 @dataclass
@@ -203,12 +229,83 @@ class TranslationEngine:
     ) -> ChunkOutcome:
         attempts = 0
         issues: list[str] = []
-        retry_feedback: list[str] = []
+        diagnostics: list[str] = []
         chunk.translation_status = ChunkStatus.PROCESSING
         self._mark_nodes(doc, chunk, NodeTranslationStatus.TRANSLATING)
 
+        # 规格 10.4:截断/上下文超限 → 缩小分段重译。队列按需二分,
+        # 各子块的还原结果合并后一次性写回原 chunk(节点只写一次)。
+        queue: list[TranslationChunk] = [chunk]
+        merged: dict[str, str] = {}
+        aborted_reason: str | None = None
+
+        while queue:
+            sub = queue.pop(0)
+            result = await self._attempt_subchunk(
+                sub, doc, analysis, previous_context, children_by_parent
+            )
+            attempts += result.attempts
+            issues.extend(result.issues)
+            diagnostics.extend(result.diagnostics)
+            if result.resplit is not None:
+                halves = self._split_subchunk(sub)
+                if halves:
+                    logger.info(
+                        "chunk %s %s, re-split into %d part(s)",
+                        sub.chunk_id, result.resplit, len(halves),
+                    )
+                    queue.extend(halves)
+                    continue
+            if result.aborted is not None:
+                aborted_reason = result.aborted
+                break
+            if result.restored is None:
+                break
+            merged.update(result.restored)
+
+        required = {segment.segment_id for segment in chunk.segments}
+        if aborted_reason is not None:
+            issues.append(f"abort:{aborted_reason}")
+        if aborted_reason is None and set(merged) == required:
+            write_issues = self._write_translations(
+                doc, chunk, merged, children_by_parent
+            )
+            if not write_issues:
+                parsed = ChunkTranslationResult(
+                    chunk_id=chunk.chunk_id,
+                    translations=[
+                        SegmentTranslation(segment_id=sid, translated_text=text)
+                        for sid, text in merged.items()
+                    ],
+                )
+                chunk.translation_status = ChunkStatus.COMPLETED
+                chunk.translated_result = parsed
+                self._mark_nodes(doc, chunk, NodeTranslationStatus.COMPLETED)
+                return ChunkOutcome(
+                    chunk.chunk_id, ChunkStatus.COMPLETED, attempts, issues, diagnostics
+                )
+            issues.extend(f"write:{item}" for item in write_issues)
+
+        chunk.translation_status = ChunkStatus.FAILED
+        self._mark_nodes(doc, chunk, NodeTranslationStatus.FAILED)
+        return ChunkOutcome(chunk.chunk_id, ChunkStatus.FAILED, attempts, issues, diagnostics)
+
+    async def _attempt_subchunk(
+        self,
+        chunk: TranslationChunk,
+        doc: ParsedDocument,
+        analysis: ArticleAnalysis,
+        previous_context: str,
+        children_by_parent: dict[str, list[DocumentNode]],
+    ) -> _SubAttempt:
+        """单个(子)块的重试循环:成功返回还原后的译文映射;
+        截断/溢出且可再分时返回 resplit;策略中止返回 aborted。"""
+        result = _SubAttempt()
+        retry_feedback: list[str] = []
+        splittable = len(chunk.segments) >= 2
+
         while True:
-            attempts += 1
+            result.attempts += 1
             if self.rate_limiter is not None:
                 await self.rate_limiter.acquire()
             context = self._build_context(chunk, doc, analysis, previous_context)
@@ -223,50 +320,114 @@ class TranslationEngine:
                 raw = await self.provider.translate(system, user)
                 parsed = parse_translation_response(raw, chunk)
             except ProviderError as error:
-                issues.append(f"attempt{attempts}:{error.kind.value}:{error}")
+                if (
+                    error.kind
+                    in (ProviderErrorKind.OUTPUT_TRUNCATED, ProviderErrorKind.CONTEXT_OVERFLOW)
+                    and splittable
+                ):
+                    result.issues.append(
+                        f"attempt{result.attempts}:{error.kind.value}:resplit"
+                    )
+                    result.resplit = error.kind.value
+                    return result
+                result.issues.append(
+                    f"attempt{result.attempts}:{error.kind.value}:{error}"
+                )
                 if error.kind == ProviderErrorKind.INVALID_RESPONSE:
                     # 输出本身非法(JSON 拆不开)——重试时把错误反馈给模型
                     retry_feedback = [f"上次输出不是合法 JSON:{str(error)[:180]}"]
-                decision = self.retry_policy.decide(error, attempts)
+                decision = self.retry_policy.decide(error, result.attempts)
                 if decision.action == "abort":
-                    issues.append(f"abort:{error.kind.value}")
+                    result.issues.append(f"abort:{error.kind.value}")
                     logger.error(
                         "chunk %s aborted after %d attempt(s): %s",
-                        chunk.chunk_id, attempts, decision.reason,
+                        chunk.chunk_id, result.attempts, decision.reason,
                     )
-                    self._mark_nodes(doc, chunk, NodeTranslationStatus.FAILED)
-                    chunk.translation_status = ChunkStatus.FAILED
-                    return ChunkOutcome(chunk.chunk_id, ChunkStatus.FAILED, attempts, issues)
+                    result.aborted = error.kind.value
+                    return result
                 if decision.action == "fail":
-                    logger.error("chunk %s failed: %s", chunk.chunk_id, decision.reason)
-                    break
+                    logger.error(
+                        "chunk %s failed: %s", chunk.chunk_id, decision.reason
+                    )
+                    return result
                 await self._pause(decision.sleep_seconds)
                 continue
             except TranslationAppError as error:
-                issues.append(f"attempt{attempts}:parse:{error}")
+                result.issues.append(f"attempt{result.attempts}:parse:{error}")
                 retry_feedback = [f"输出不是合法 JSON({error})"]
-                decision = self.retry_policy.decide(None, attempts, had_issues=True)
+                decision = self.retry_policy.decide(
+                    None, result.attempts, had_issues=True
+                )
                 if decision.action == "fail":
-                    break
+                    return result
                 await self._pause(decision.sleep_seconds)
                 continue
 
-            apply_issues = self._apply_chunk(doc, chunk, parsed, children_by_parent)
-            if not apply_issues:
-                chunk.translation_status = ChunkStatus.COMPLETED
-                chunk.translated_result = parsed
-                self._mark_nodes(doc, chunk, NodeTranslationStatus.COMPLETED)
-                return ChunkOutcome(chunk.chunk_id, ChunkStatus.COMPLETED, attempts, issues)
-            issues.extend(f"attempt{attempts}:{item}" for item in apply_issues)
-            retry_feedback = list(apply_issues)
-            decision = self.retry_policy.decide(None, attempts, had_issues=True)
-            if decision.action == "fail":
-                break
-            await self._pause(decision.sleep_seconds)
+            result.diagnostics.extend(
+                f"attempt{result.attempts}:parse:{item}" for item in parsed.issues
+            )
+            segment_texts = {s.segment_id: s.text for s in chunk.segments}
+            empty_issues = [
+                f"empty_translation:{translation.segment_id}"
+                for translation in parsed.translations
+                if not translation.translated_text.strip()
+                and segment_texts.get(translation.segment_id, "").strip()
+            ]
+            if empty_issues:
+                # 非空源段被译成空串 = 内容丢失;空源段(如空 image_alt)合法放行
+                result.issues.extend(
+                    f"attempt{result.attempts}:{item}" for item in empty_issues
+                )
+                retry_feedback = [
+                    f"{item}:非空内容不得译为空字符串" for item in empty_issues
+                ]
+                decision = self.retry_policy.decide(
+                    None, result.attempts, had_issues=True
+                )
+                if decision.action == "fail":
+                    return result
+                await self._pause(decision.sleep_seconds)
+                continue
 
-        chunk.translation_status = ChunkStatus.FAILED
-        self._mark_nodes(doc, chunk, NodeTranslationStatus.FAILED)
-        return ChunkOutcome(chunk.chunk_id, ChunkStatus.FAILED, attempts, issues)
+            restored, restore_issues = self._restore_translations(chunk, parsed)
+            if restore_issues:
+                result.issues.extend(
+                    f"attempt{result.attempts}:{item}" for item in restore_issues
+                )
+                retry_feedback = list(restore_issues)
+                decision = self.retry_policy.decide(
+                    None, result.attempts, had_issues=True
+                )
+                if decision.action == "fail":
+                    return result
+                await self._pause(decision.sleep_seconds)
+                continue
+
+            result.restored = restored
+            return result
+
+    def _split_subchunk(self, chunk: TranslationChunk) -> list[TranslationChunk]:
+        segments = chunk.segments
+        if len(segments) < 2:
+            return []
+        middle = len(segments) // 2
+        halves = []
+        for part in (segments[:middle], segments[middle:]):
+            ids = {segment.segment_id for segment in part}
+            halves.append(
+                chunk.model_copy(
+                    update={
+                        "segments": list(part),
+                        "placeholder_map": {
+                            key: value
+                            for key, value in chunk.placeholder_map.items()
+                            if key in ids
+                        },
+                        "translated_result": None,
+                    }
+                )
+            )
+        return halves
 
     @staticmethod
     async def _pause(seconds: float) -> None:
@@ -297,14 +458,8 @@ class TranslationEngine:
             custom_prompt=self.engine_config.custom_prompt,
         )
 
-    def _apply_chunk(
-        self,
-        doc: ParsedDocument,
-        chunk: TranslationChunk,
-        parsed,
-        children_by_parent: dict[str, list[DocumentNode]],
-    ) -> list[str]:
-        written: list[DocumentNode] = []
+    def _restore_translations(self, chunk: TranslationChunk, parsed) -> tuple[dict[str, str], list[str]]:
+        """还原占位符并校验覆盖:失败返回 issues(驱动重试反馈)。"""
         restored: dict[str, str] = {}
         issues: list[str] = []
         for translation in parsed.translations:
@@ -319,8 +474,17 @@ class TranslationEngine:
         required = {s.segment_id for s in chunk.segments}
         if set(restored) != required:
             issues.append(f"coverage:{len(restored)}/{len(required)}")
-        if issues:
-            return issues
+        return restored, issues
+
+    def _write_translations(
+        self,
+        doc: ParsedDocument,
+        chunk: TranslationChunk,
+        restored: dict[str, str],
+        children_by_parent: dict[str, list[DocumentNode]],
+    ) -> list[str]:
+        written: list[DocumentNode] = []
+        issues: list[str] = []
 
         segments_by_node: dict[str, list] = defaultdict(list)
         for segment in chunk.segments:
@@ -348,9 +512,7 @@ class TranslationEngine:
                 elif kind == NodeType.PARAGRAPH:
                     parts = [
                         restored[s.segment_id]
-                        for s in sorted(
-                            segments, key=lambda s: s.segment_id
-                        )
+                        for s in sorted(segments, key=_segment_order_key)
                     ]
                     node.translated_content = "".join(parts) + self._ending(node.raw)
                     written.append(node)

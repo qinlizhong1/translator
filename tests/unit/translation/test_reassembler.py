@@ -58,3 +58,18 @@ def test_nodes_property_sorted_by_line_start():
     doc.nodes.reverse()
     starts = [n.line_start for n in doc.top_level_nodes if n.line_start >= 0]
     assert starts == sorted(starts)
+
+
+class TestAbsorbedNodeBlankLines:
+    def test_absorbed_paragraphs_do_not_leave_blank_line_runs(self):
+        """全文润色合并段落后,被吸收节点(translated_content="")原有的
+        分隔空行不应残留成连续空行。"""
+        src = "## 章\n\n第一段甲。\n\n第二段乙。\n\n第三段丙。\n"
+        doc = MarkdownParser().parse(src)
+        paragraphs = [n for n in doc.top_level_nodes if n.node_type.value == "paragraph"]
+        paragraphs[0].translated_content = "合并后的整段。\n"
+        paragraphs[1].translated_content = ""  # absorbed
+        paragraphs[2].translated_content = ""  # absorbed
+        out = reassemble(doc)
+        assert "\n\n\n" not in out, repr(out)
+        assert "合并后的整段。" in out
