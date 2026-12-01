@@ -245,3 +245,43 @@ def test_style_defaults_to_professional(qtbot):
     page, _, _ = make_page(qtbot)
     assert page.style_combo.currentText() == "专业准确"
     assert STYLE_ITEMS[page.style_combo.currentText()] == "professional"
+
+
+class TestModelCombo:
+    def _page(self, qtbot, tmp_path=None):
+        service = FakeService()
+        bridge = CallbackBridge()
+        page = NewTranslationPage(service, bridge)
+        qtbot.addWidget(page)
+        return page, service, bridge
+
+    def test_model_options_follow_provider(self, qtbot):
+        page, _, _ = self._page(qtbot)
+        page.provider_combo.setCurrentText("DeepSeek")
+        models = [page.model_combo.itemText(i) for i in range(page.model_combo.count())]
+        assert "deepseek-chat" in models and "deepseek-v4-pro" in models
+
+    def test_selected_model_reaches_service_and_provider(self, qtbot, monkeypatch):
+        from tech_article_translator.ui.pages.new_translation_page import (
+            NewTranslationPage,
+        )
+
+        captured = {}
+        original = NewTranslationPage._build_provider
+
+        def spy(name, db_path=None, model=None):
+            captured["name"] = name
+            captured["model"] = model
+            return original(name, db_path=db_path)
+
+        monkeypatch.setattr(NewTranslationPage, "_build_provider", staticmethod(spy))
+        page, service, bridge = self._page(qtbot)
+        page.provider_combo.setCurrentText("DeepSeek")
+        page.model_combo.setCurrentText("deepseek-v4-pro")
+        page.paste_box.setPlainText("# T\n\nBody here.\n")
+        page.start_button.click()
+        import asyncio
+
+        asyncio.run(bridge.submissions[-1]())
+        assert captured["model"] == "deepseek-v4-pro"
+        assert service.calls[0]["model_name"] == "deepseek-v4-pro"

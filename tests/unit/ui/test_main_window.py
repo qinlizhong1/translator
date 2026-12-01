@@ -17,6 +17,10 @@ def qapp():
     yield app
 
 
+class _OK:
+    returncode = 0
+
+
 def test_main_window_has_seven_nav_items(qapp, tmp_path):
     from tech_article_translator.storage.database import Database
     from tech_article_translator.ui.services import AppService
@@ -26,7 +30,7 @@ def test_main_window_has_seven_nav_items(qapp, tmp_path):
     bridge = AsyncBridge()
     window = MainWindow(AppService(db), bridge)
     try:
-        assert window.sidebar.count() == len(NAV_ITEMS) == 8
+        assert window.sidebar.count() == len(NAV_ITEMS) == 9
         labels = [
             window.sidebar.item(i).text()
             for i in range(window.sidebar.count())
@@ -87,6 +91,37 @@ def test_page_notify_shows_in_status_bar(qapp, tmp_path):
         page = window.stack.widget(window.page_index("terminology"))
         page.notify.emit("导入 3 条")
         assert "导入 3 条" in window.statusBar().currentMessage()
+    finally:
+        bridge.shutdown()
+        window.deleteLater()
+
+
+def test_url_ledger_tab_click_opens_file(qapp, tmp_path, monkeypatch):
+    from PySide6.QtGui import QDesktopServices
+
+    from tech_article_translator.storage.database import Database
+    from tech_article_translator.ui.services import AppService
+    from tech_article_translator.ui.workers import AsyncBridge
+
+    import tech_article_translator.ui.pages.url_ledger_page as page_module
+
+    opened = []
+    monkeypatch.setattr(
+        page_module.subprocess, "run",
+        lambda cmd, **kw: opened.append(cmd) or _OK(),
+    )
+    db = Database(tmp_path / "mw3.sqlite3")
+    bridge = AsyncBridge()
+    window = MainWindow(AppService(db), bridge)
+    try:
+        row = list(NAV_ITEMS).index("url_ledger")
+        # 第一次点击切换并打开
+        window.sidebar.setCurrentRow(row)
+        window._on_sidebar_clicked(window.sidebar.item(row))
+        # 再次点击已选中项:itemClicked 仍触发(必须重开)
+        window._on_sidebar_clicked(window.sidebar.item(row))
+        assert len(opened) == 2
+        assert "CotEditor" in opened[0]
     finally:
         bridge.shutdown()
         window.deleteLater()

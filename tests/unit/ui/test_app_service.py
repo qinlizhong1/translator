@@ -335,3 +335,140 @@ async def test_resume_translation_honors_persisted_style(service):
     assert any("自然流畅" in s for s in systems), (
         "resumed chunks must keep the task's original style, not default professional"
     )
+
+
+class TestUrlLedgerIntegration:
+    async def _service(self, tmp_path):
+        from tech_article_translator.resources.url_ledger import UrlLedger
+
+        db = Database(tmp_path / "ledger.sqlite3")
+        service = AppService(db, url_ledger=UrlLedger(tmp_path / "url_history.tsv"))
+        await service.ensure_schema()
+        return service
+
+    async def test_completed_translation_records_url(self, tmp_path):
+        service = await self._service(tmp_path)
+        try:
+            await service.start_translation(
+                TEXT, "T", None,
+                provider=MockProvider(), provider_name="mock", model_name="mock",
+                source_url="https://example.com/post/?utm_source=rss",
+            )
+            assert service.url_ledger.contains("https://example.com/post")
+        finally:
+            await service.close()
+
+    async def test_failed_translation_not_recorded(self, tmp_path):
+        from tech_article_translator.core.exceptions import ProviderError, ProviderErrorKind
+        from tech_article_translator.storage.database import Database
+        from tech_article_translator.resources.url_ledger import UrlLedger
+
+        class AlwaysAuth(MockProvider):
+            async def translate(self, system, user):
+                raise ProviderError(ProviderErrorKind.AUTH, "bad key")
+
+        db = Database(tmp_path / "ledger2.sqlite3")
+        service = AppService(db, url_ledger=UrlLedger(tmp_path / "url_history.tsv"))
+        await service.ensure_schema()
+        try:
+            await service.start_translation(
+                TEXT, "T", None,
+                provider=AlwaysAuth(), provider_name="mock", model_name="mock",
+                source_url="https://example.com/fail",
+            )
+            assert service.url_ledger.load() == []
+        finally:
+            await service.close()
+
+    async def test_completed_polishing_records_url(self, tmp_path):
+        service = await self._service(tmp_path)
+        try:
+            await service.start_polishing(
+                "中文标题\n\n中文段落内容完整。",
+                "中文标题", None, MockProvider(), "mock", "mock",
+                source_url="https://example.com/cn",
+            )
+            assert service.url_ledger.contains("https://example.com/cn")
+        finally:
+            await service.close()
+
+    async def test_check_duplicate_consults_ledger_and_manual_delete_unblocks(self, tmp_path):
+        service = await self._service(tmp_path)
+        try:
+            service.url_ledger.record("https://example.com/x")
+            hit = await service.check_duplicate("https://example.com/x/?utm_source=a")
+            assert hit is not None and "example.com/x" in hit["article_id"]
+            service.url_ledger.path.write_text("# 清空\n", encoding="utf-8")
+            assert await service.check_duplicate("https://example.com/x") is None
+        finally:
+            await service.close()
+
+
+class TestDuplicateFallbackSemantics:
+    async def test_existing_ledger_file_disables_db_fallback(self, tmp_path):
+        """台账文件一旦存在即为唯一权威:即使 DB 里有完成记录,
+        删行也必须放行(否则"删除该行后重试"的承诺失效)。"""
+        from tech_article_translator.resources.url_ledger import UrlLedger
+        from tech_article_translator.storage.database import Database
+
+        db = Database(tmp_path / "fb.sqlite3")
+        service = AppService(db, url_ledger=UrlLedger(tmp_path / "url_history.tsv"))
+        await service.ensure_schema()
+        try:
+            await service.start_polishing(
+                "中文标题\n\n中文段落内容完整。", "中文标题", None,
+                MockProvider(), "mock", "mock",
+                source_url="https://example.com/x",
+            )
+            assert service.url_ledger.path.exists()
+            service.url_ledger.path.write_text("# 手动清空\n", encoding="utf-8")
+            assert await service.check_duplicate("https://example.com/x") is None
+        finally:
+            await service.close()
+
+    async def test_db_fallback_before_ledger_file_exists(self, tmp_path):
+        """台账文件尚未建立(升级前的旧库):DB 兜底仍拦截历史 URL。"""
+        from tech_article_translator.resources.url_ledger import UrlLedger
+        from tech_article_translator.storage.database import Database
+
+        db = Database(tmp_path / "fb2.sqlite3")
+        service = AppService(db, url_ledger=UrlLedger(tmp_path / "none.tsv"))
+        await service.ensure_schema()
+        try:
+            await service.start_polishing(
+                "中文标题\n\n中文段落内容完整。", "中文标题", None,
+                MockProvider(), "mock", "mock",
+                source_url="https://example.com/legacy",
+            )
+            service.url_ledger.path.unlink()
+            hit = await service.check_duplicate("https://example.com/legacy")
+            assert hit is not None, "legacy DB rows must still block before the file exists"
+        finally:
+            await service.close()
+
+
+class TestResumeTypeGuard:
+    async def test_resume_translation_rejects_polish_article(self, tmp_path):
+        from tech_article_translator.resources.url_ledger import UrlLedger
+
+        db = Database(tmp_path / "guard.sqlite3")
+        service = AppService(db, url_ledger=UrlLedger(tmp_path / "url_history.tsv"))
+        await service.ensure_schema()
+        try:
+            await service.start_polishing(
+                "中文标题\n\n中文段落内容完整。", "中文标题", None,
+                MockProvider(), "mock", "mock",
+            )
+            article_id = (await service.list_articles())[0].id
+            with pytest.raises(ValueError, match="润色"):
+                await service.resume_translation(article_id, MockProvider(), "mock", "mock")
+        finally:
+            await service.close()
+
+    async def test_resume_polishing_rejects_translation_article(self, service):
+        await service.start_translation(
+            TEXT, "T", None, provider=MockProvider(), provider_name="mock", model_name="mock",
+        )
+        article_id = (await service.list_articles())[0].id
+        with pytest.raises(ValueError, match="翻译"):
+            await service.resume_polishing(article_id, MockProvider(), "mock", "mock")

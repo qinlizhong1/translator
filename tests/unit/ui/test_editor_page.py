@@ -147,7 +147,7 @@ class TestRetranslateProviderWiring:
         captured = {}
         original = NewTranslationPage._build_provider
 
-        def spy(name, db_path=None):
+        def spy(name, db_path=None, model=None):
             captured["name"] = name
             captured["db_path"] = db_path
             return original(name)
@@ -193,3 +193,30 @@ class TestChapterFilter:
             node_id: widget.isHidden() for node_id, widget in page.row_widgets.items()
         }
         assert hidden == {"n1": True, "n2": False}, hidden
+
+
+class TestRetranslateModelHint:
+    def test_retranslate_uses_recorded_model(self, qtbot, monkeypatch):
+        from tech_article_translator.ui.pages import editor_page
+
+        captured = {}
+        original = editor_page.build_provider_by_name
+
+        def spy(name, db_path=None, model=None):
+            captured["model"] = model
+            return original(name, db_path=db_path)
+
+        monkeypatch.setattr(editor_page, "build_provider_by_name", spy)
+
+        service = FakeService([row("n0001", "original text")])
+        service.provider_model_hint = None  # replaced below
+
+        async def model_hint(article_id):
+            return "deepseek-v4-pro"
+
+        service.provider_model_hint = model_hint
+        page = EditorPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.open_article("a-1")
+        page.request_retranslate("n0001")
+        assert captured["model"] == "deepseek-v4-pro"

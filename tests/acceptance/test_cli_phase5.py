@@ -180,3 +180,20 @@ class TestUiUrlFlow:
         qtbot.addWidget(page)
         texts = [page.provider_combo.itemText(i) for i in range(page.provider_combo.count())]
         assert any("GLM" in text for text in texts)
+
+
+class TestUrlLedger:
+    @respx.mock
+    def test_translate_url_completed_writes_ledger(self, tmp_path, monkeypatch):
+        respx.get("https://site.example/guide").mock(
+            return_value=Response(200, text=HTML_DOC)
+        )
+        monkeypatch.chdir(tmp_path)
+        db = tmp_path / "ledger.sqlite3"
+        code = main([
+            "translate", "dummy-input.md", "--url", "https://site.example/guide",
+            "-o", str(tmp_path / "out"), "--mock", "--db", str(db),
+        ])
+        assert code == 0
+        ledger = (tmp_path / "data" / "url_history.tsv").read_text(encoding="utf-8")
+        assert "https://site.example/guide" in ledger

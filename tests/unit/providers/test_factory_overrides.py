@@ -167,3 +167,35 @@ class TestMaxTokensOverride:
 
         provider = factory.build_provider_from_settings("deepseek", db)
         assert provider.config.max_output_tokens == 2048
+
+
+class TestModelOverride:
+    def test_explicit_model_wins_over_saved_entry(self, tmp_path, with_deepseek_key):
+        import sqlite3
+
+        db = tmp_path / "model-override.sqlite3"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value_json TEXT)")
+        conn.execute(
+            "INSERT INTO app_settings VALUES ('providers', ?)",
+            (json.dumps([{"name": "deepseek", "base_url": "", "model": "deepseek-chat"}]),),
+        )
+        conn.commit()
+        conn.close()
+
+        provider = factory.build_provider_from_settings("deepseek", db, model="deepseek-v4-pro")
+        assert provider.config.model == "deepseek-v4-pro"
+        # 不传覆盖时回退到保存的型号
+        fallback = factory.build_provider_from_settings("deepseek", db)
+        assert fallback.config.model == "deepseek-chat"
+
+    def test_known_model_presets_available(self):
+        presets = factory.KNOWN_PROVIDER_MODELS
+        assert "deepseek-chat" in presets["deepseek"]
+        assert "deepseek-reasoner" in presets["deepseek"]
+        assert presets["openai"] and presets["glm"]
+
+    def test_model_options_put_configured_first(self):
+        options = factory.model_options("deepseek", configured="deepseek-v4-pro")
+        assert options[0] == "deepseek-v4-pro"
+        assert "deepseek-chat" in options

@@ -218,3 +218,53 @@ class TestDeleteViaService:
             result = asyncio.run(factory())
             if done is not None and result is not None:
                 done(result)
+
+
+class TestResumeUsesRecordedModel:
+    def test_resume_builds_provider_with_task_model(self, qtbot, monkeypatch):
+        from tech_article_translator.models.task import TranslationTaskRecord
+        from tech_article_translator.ui.pages.new_translation_page import (
+            NewTranslationPage,
+        )
+        from tech_article_translator.ui.pages.tasks_page import TasksPage
+
+        captured = {}
+        original = NewTranslationPage._build_provider
+
+        def spy(name, db_path=None, model=None):
+            captured["name"] = name
+            captured["model"] = model
+            return original(name, db_path=db_path)
+
+        monkeypatch.setattr(NewTranslationPage, "_build_provider", staticmethod(spy))
+
+        class FakeService:
+            class db:
+                db_path = "/tmp/x.sqlite3"
+
+            async def resume_translation(self, article_id, **kwargs):
+                return "resumed"
+
+        record = TranslationTaskRecord(
+            id="task-m", article_id="a-m", provider="deepseek",
+            model="deepseek-v4-pro",
+        )
+        class CapturingBridge:
+            def __init__(self):
+                self.submissions = []
+
+            def submit(self, factory, on_done=None, on_error=None):
+                self.submissions.append(factory)
+
+        import asyncio
+
+        bridge = CapturingBridge()
+        page = TasksPage(FakeService(), bridge)
+        qtbot.addWidget(page)
+        page.selected_task = record
+        page._resume()
+        asyncio.run(bridge.submissions[-1]())
+        assert captured["name"] == "deepseek"
+        assert captured["model"] == "deepseek-v4-pro", (
+            "resume must keep the model the task was started with"
+        )

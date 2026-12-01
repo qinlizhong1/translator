@@ -145,3 +145,28 @@ class TestHtmlNavigation:
         assert emitted == []
         assert service.calls == []
         assert any("HTML 导入失败" in message for message in notified)
+
+
+class TestModelCombo:
+    def test_model_options_follow_provider(self, qtbot):
+        service = RecordingService()
+        bridge = FakeBridge()
+        page = PolishPage(service, bridge)
+        qtbot.addWidget(page)
+        page.provider_combo.setCurrentText("DeepSeek")
+        models = [page.model_combo.itemText(i) for i in range(page.model_combo.count())]
+        assert "deepseek-chat" in models and "deepseek-reasoner" in models
+
+    def test_selected_model_reaches_polish_service(self, qtbot):
+        import asyncio
+
+        service = RecordingService()
+        bridge = FakeBridge()
+        page = PolishPage(service, bridge)
+        qtbot.addWidget(page)
+        page.provider_combo.setCurrentText("Mock(测试)")
+        page.model_combo.setCurrentText("mock")
+        page.paste_box.setPlainText("# 中文标题\n\n中文段落内容完整。\n")
+        page.start_button.click()
+        asyncio.run(bridge.submissions[-1]())
+        assert service.calls[0]["model_name"] == "mock"
