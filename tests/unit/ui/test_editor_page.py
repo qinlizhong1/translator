@@ -133,3 +133,63 @@ def test_chapter_filter(qtbot):
     page.chapter_list.setCurrentRow(2)  # 0=全部, 1=ch000, 2=ch001
     visible = [nid for nid, w in page.row_widgets.items() if w.isVisibleTo(page.rows_container)]
     assert visible == ["n2"]
+
+
+class TestRetranslateProviderWiring:
+    def test_retranslate_uses_settings_merged_provider(self, qtbot, monkeypatch):
+        """重译必须像任务恢复一样合并模型配置页设置,否则自定义 provider
+        直接报缺 Base URL、deepseek/glm 忽略页面保存的模型。"""
+        from tech_article_translator.ui.pages import editor_page
+        from tech_article_translator.ui.pages.new_translation_page import (
+            NewTranslationPage,
+        )
+
+        captured = {}
+        original = NewTranslationPage._build_provider
+
+        def spy(name, db_path=None):
+            captured["name"] = name
+            captured["db_path"] = db_path
+            return original(name)
+
+        monkeypatch.setattr(NewTranslationPage, "_build_provider", staticmethod(spy))
+
+        class DbHolder:
+            db_path = "/tmp/editor-test.sqlite3"
+
+        service = FakeService([row("n0001", "original text")])
+        service.db = DbHolder()
+        page = EditorPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.open_article("a-1")
+        page.request_retranslate("n0001")
+        assert captured["name"] == "mock"
+        assert captured["db_path"] == "/tmp/editor-test.sqlite3"
+
+
+class TestChapterFilter:
+    def test_filter_targets_chapter_id_not_title(self, qtbot):
+        """多个无标题章节(常见:首个标题前的引言)按标题过滤会折叠,
+        必须按 chapter_id 过滤。"""
+        rows = [
+            EditorRow(
+                node_id="n1", node_type="paragraph", chapter_id="ch000",
+                chapter_title="", original="intro", translated="引言",
+                status="completed", manually_edited=False,
+            ),
+            EditorRow(
+                node_id="n2", node_type="paragraph", chapter_id="ch001",
+                chapter_title="", original="body", translated="正文",
+                status="completed", manually_edited=False,
+            ),
+        ]
+        service = FakeService(rows)
+        page = EditorPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.open_article("a-filter")
+        assert page.chapter_list.count() == 3  # 全部章节 + 两个无标题章节
+        page.chapter_list.setCurrentRow(2)  # 第二个无标题章节(ch001)
+        hidden = {
+            node_id: widget.isHidden() for node_id, widget in page.row_widgets.items()
+        }
+        assert hidden == {"n1": True, "n2": False}, hidden

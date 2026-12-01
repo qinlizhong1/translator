@@ -64,6 +64,7 @@ def test_save_persists_provider_without_key_material(qtbot):
         "name": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
+        "max_tokens": 8192,
     }]
     # key went to the secrets store, never into settings
     assert service.stored_keys == {"deepseek": "sk-123"}
@@ -143,3 +144,32 @@ class TestProviderList:
         page.delete_button.click()
         assert service.settings["providers"] == []
         assert page.provider_list.count() == 0
+
+
+class TestMaxTokensPersisted:
+    def test_collect_and_save_include_max_tokens(self, qtbot):
+        from tech_article_translator.ui.pages.providers_page import ProvidersPage
+
+        class RecordingService:
+            def __init__(self):
+                self.settings = {}
+
+            async def get_setting(self, key, default=None):
+                return self.settings.get(key, default)
+
+            async def set_setting(self, key, value):
+                self.settings[key] = value
+
+            async def store_api_key(self, provider, key):
+                return True
+
+        service = RecordingService()
+        page = ProvidersPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.name_edit.setText("myproxy")
+        page.base_url_edit.setText("https://proxy.example.com/v1")
+        page.model_edit.setText("gpt-test")
+        page.max_tokens_spin.setValue(4096)
+        page.save_button.click()
+        entries = service.settings["providers"]
+        assert entries[0]["max_tokens"] == 4096

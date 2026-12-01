@@ -155,29 +155,30 @@ class PolishPage(QWidget):
             self.selected_path = path
             self.file_label.setText(path)
 
-    def _collect_text(self) -> tuple[str, str]:
-        """Returns (text, title_hint)."""
+    def _collect_text(self) -> tuple[str, str, bool]:
+        """Returns (text, title_hint, is_html). HTML 不在这里转换:转换可能
+        触发数十次同步 HEAD 请求,必须留在后台 factory 执行。"""
         url = self.url_input.text().strip()
         if url:
-            return "", ""  # URL handled in _start
+            return "", "", False  # URL handled in _start
         if self.selected_path:
             from pathlib import Path
             raw = Path(self.selected_path).read_text(encoding="utf-8")
-            if self.selected_path.lower().endswith((".html", ".htm")):
-                from tech_article_translator.parsers.html_parser import html_to_markdown
-                raw = html_to_markdown(raw)
+            is_html = self.selected_path.lower().endswith((".html", ".htm"))
+            if is_html:
+                return raw, "", True
             title = next((l.lstrip("# ").strip() for l in raw.splitlines() if l.strip()), "")
-            return raw, title
+            return raw, title, False
         text = self.paste_box.toPlainText()
         title = next((l.lstrip("# ").strip() for l in text.splitlines() if l.strip()), "")
-        return text, title
+        return text, title, False
 
     def _start(self):
         import asyncio
         from tech_article_translator.models import compute_content_hash
 
         url = self.url_input.text().strip()
-        text, title = self._collect_text()
+        text, title, is_html = self._collect_text()
         if not url and not text.strip():
             self.notify.emit("请先选择文件或粘贴文章")
             return
@@ -199,6 +200,24 @@ class PolishPage(QWidget):
                 await self.service.set_setting("polish_context_window", context_window)
                 run_text, run_title = text, title
                 source_url = url or None
+
+                if is_html:
+                    from tech_article_translator.core.exceptions import TranslationAppError
+                    from tech_article_translator.parsers.html_parser import html_to_markdown
+
+                    try:
+                        run_text = await asyncio.to_thread(html_to_markdown, run_text)
+                    except TranslationAppError as error:
+                        self.notify.emit(f"HTML 导入失败:{error}")
+                        return None
+                    run_title = run_title or next(
+                        (
+                            l.lstrip("# ").strip()
+                            for l in run_text.splitlines()
+                            if l.strip()
+                        ),
+                        "",
+                    )
 
                 # HTML 文件:提取原始 URL 用于查重
                 if not source_url and self.selected_path and self.selected_path.lower().endswith((".html", ".htm")):
@@ -237,6 +256,11 @@ class PolishPage(QWidget):
             return run()
 
         def on_done(article_id):
+            # HTML 输入:转换可能失败,跳页推迟到任务真正启动之后
+            if is_html and article_id is not None:
+                self.navigate.emit("tasks")
+            if article_id is None:
+                return
             if isinstance(article_id, dict):
                 self.notify.emit(
                     f"这篇文章已经润色过:《{article_id.get('title', '')[:30]}》"
@@ -284,7 +308,8 @@ class PolishPage(QWidget):
                 self.bridge.submit(_export, done, lambda e: self.notify.emit(f"导出失败:{e}"))
 
         self.bridge.submit(factory, on_done, self._on_error)
-        self.navigate.emit("tasks")
+        if not is_html:
+            self.navigate.emit("tasks")
 
     def _on_error(self, error):
         self.notify.emit(f"润色启动失败:{error}")

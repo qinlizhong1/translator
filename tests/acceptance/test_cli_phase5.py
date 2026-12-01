@@ -62,6 +62,17 @@ class TestFetch:
         code = main(["fetch", "http://127.0.0.1/x", "-o", str(tmp_path / "x.md")])
         assert code == 1
 
+    @respx.mock
+    def test_fetch_without_output_uses_data_articles(self, tmp_path, monkeypatch):
+        respx.get("https://site.example/guide").mock(
+            return_value=Response(200, text=HTML_DOC)
+        )
+        monkeypatch.chdir(tmp_path)
+        code = main(["fetch", "https://site.example/guide"])
+        assert code == 0
+        saved = list((tmp_path / "data" / "articles").glob("*.md"))
+        assert saved and "Cache Guide" in saved[0].read_text(encoding="utf-8")
+
 
 class TestImagesAndZip:
     @respx.mock

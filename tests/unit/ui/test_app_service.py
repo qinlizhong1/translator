@@ -65,7 +65,7 @@ async def test_save_manual_edit_flags_and_records_history(service):
     assert updated.manually_edited is True
     assert updated.translated == "人工改写后的段落。"
 
-    history = await service.history.list_for_node(target.node_id)
+    history = await service.history.list_for_node(article_id, target.node_id)
     assert history and history[-1]["source"] == "manual"
 
 
@@ -223,3 +223,115 @@ async def test_gui_polish_uses_persisted_terminology(service):
     assert result.failed_nodes == 0
     joined = "\n".join(_PromptRecorder.users)
     assert "术语表" in joined and "cache line → 缓存行" in joined
+
+
+async def test_resume_polishing_honors_persisted_mode(service):
+    from tech_article_translator.storage.repositories.node_repo import (
+        DocumentNodeRepository,
+    )
+
+    class CountingPolishProvider(MockProvider):
+        def __init__(self):
+            super().__init__()
+            self.fulltext_calls = 0
+            self.node_calls = 0
+
+        async def complete(self, system, user, *, json_mode=True):
+            if "【待润色章节全文】" in user:
+                self.fulltext_calls += 1
+                return "全文"
+            self.node_calls += 1
+            idx = user.find("【待润色段落】\n")
+            text = user[idx + len("【待润色段落】\n"):] if idx >= 0 else user
+            end = text.find("请直接输出")
+            return text[:end].strip() if end > 0 else text.strip()
+
+    text = "# 中文标题\n\n第一段的完整内容甲。\n\n第二段的完整内容乙。\n"
+    provider = CountingPolishProvider()
+    await service.start_polishing(
+        text, "中文标题", None, provider, "mock", "mock", mode="segment",
+    )
+    article_id = (await service.list_articles())[0].id
+
+    # 模拟中断:把一个段落重置为未润色
+    repo = DocumentNodeRepository(service.db)
+    doc_nodes = await repo.load_for_article(article_id)
+    target = next(n for n in doc_nodes if n.node_type.value == "paragraph")
+    await repo.update_many_translation(article_id, [{
+        "node_id": target.node_id,
+        "translated_content": None,
+        "status": __import__(
+            "tech_article_translator.models", fromlist=["NodeTranslationStatus"]
+        ).NodeTranslationStatus.PENDING,
+    }])
+
+    resume_provider = CountingPolishProvider()
+    await service.resume_polishing(
+        article_id, resume_provider, "mock", "mock",
+    )
+    assert resume_provider.fulltext_calls == 0, (
+        "segment-mode task must resume in segment mode, not fulltext"
+    )
+    assert resume_provider.node_calls >= 1
+
+
+async def test_display_title_cached_until_invalidated(service, monkeypatch):
+    await service.start_translation(
+        TEXT, "T", None, provider=MockProvider(), provider_name="mock", model_name="mock"
+    )
+    calls = {"count": 0}
+    original = service.nodes.load_document
+
+    async def counting(article_id):
+        calls["count"] += 1
+        return await original(article_id)
+
+    monkeypatch.setattr(service.nodes, "load_document", counting)
+
+    first = await service.list_tasks_with_titles()
+    calls_after_first = calls["count"]
+    await service.list_tasks_with_titles()
+    assert calls["count"] == calls_after_first, "titles must be cached across polls"
+
+    article_id = (await service.list_articles())[0].id
+    await service.save_manual_edit(article_id, "n0002", "人工改写标题内容。\n")
+    await service.list_tasks_with_titles()
+    assert calls["count"] > calls_after_first, "manual edits must invalidate the cache"
+    titles = dict()
+    assert first
+
+
+async def test_resume_translation_honors_persisted_style(service):
+    from tech_article_translator.storage.repositories.chunk_repo import ChunkRepository
+
+    systems = []
+
+    class StyleRecordingProvider(MockProvider):
+        async def translate(self, system, user):
+            systems.append(system)
+            return await super().translate(system, user)
+
+    await service.start_translation(
+        TEXT, "T", None,
+        provider=StyleRecordingProvider(), provider_name="mock", model_name="mock",
+        style="natural",
+    )
+    article_id = (await service.list_articles())[0].id
+    systems.clear()
+
+    # 模拟中断:把一个 chunk 重置为待翻译
+    chunks = await ChunkRepository(service.db).load_for_article(article_id)
+    victim = next(c for c in chunks if any(s.kind == "text" for s in c.segments))
+    victim.translation_status = __import__(
+        "tech_article_translator.models", fromlist=["ChunkStatus"]
+    ).ChunkStatus.PENDING
+    await ChunkRepository(service.db).update_chunk(victim)
+
+    await service.resume_translation(
+        article_id,
+        provider=StyleRecordingProvider(), provider_name="mock", model_name="mock",
+    )
+    assert systems, "resume should retranslate the reset chunk"
+    assert any("自然流畅" in s for s in systems), (
+        "resumed chunks must keep the task's original style, not default professional"
+    )

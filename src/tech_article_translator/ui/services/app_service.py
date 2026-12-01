@@ -60,6 +60,9 @@ class EditorRow:
 class AppService:
     def __init__(self, db: Database):
         self.db = db
+        # 文章显示标题缓存:任务页 1s 轮询会反复取标题,而 _display_title
+        # 要整篇重解析;译文变化时逐 key 失效
+        self._title_cache: dict[str, str] = {}
         self.articles = ArticleRepository(db)
         self.nodes = DocumentNodeRepository(db)
         self.chunks = ChunkRepository(db)
@@ -103,12 +106,16 @@ class AppService:
         return result
 
     async def delete_article(self, article_id: str) -> None:
+        self._title_cache.pop(article_id, None)
         await self.db.execute_many(
             [
                 ("DELETE FROM translation_chunks WHERE article_id = ?", (article_id,)),
                 ("DELETE FROM document_nodes WHERE article_id = ?", (article_id,)),
                 ("DELETE FROM translation_tasks WHERE article_id = ?", (article_id,)),
                 ("DELETE FROM app_settings WHERE key = ?", (f"analysis:{article_id}",)),
+                ("DELETE FROM app_settings WHERE key = ?", (f"quality:{article_id}",)),
+                ("DELETE FROM app_settings WHERE key = ?", (f"export:{article_id}",)),
+                ("DELETE FROM translation_history WHERE article_id = ?", (article_id,)),
                 ("DELETE FROM articles WHERE id = ?", (article_id,)),
             ]
         )
@@ -174,6 +181,7 @@ class AppService:
             original_content_hash=content_hash,
         )
         doc = MarkdownParser().parse(text)
+        self._title_cache.pop(article.id, None)
         manager = await self.build_manager(
             provider, provider_name, model_name, style=style, target_tokens=target_tokens
         )
@@ -188,11 +196,16 @@ class AppService:
         provider,
         provider_name: str,
         model_name: str,
-        style: str = "professional",
+        style: str | None = None,
         cancel_event=None,
         progress_callback=None,
     ):
         self.active_cancel_event = cancel_event
+        self._title_cache.pop(article_id, None)
+        # 风格跟随任务持久化值:自然/忠实/自定义任务恢复时不得退回专业风格
+        if style is None:
+            record = await self.tasks.latest_for_article(article_id)
+            style = getattr(record, "style", None) or "professional"
         manager = await self.build_manager(provider, provider_name, model_name, style=style)
         return await manager.resume(
             article_id, cancel_event=cancel_event, progress_callback=progress_callback
@@ -205,7 +218,7 @@ class AppService:
         provider_name: str,
         model_name: str,
         level: str | None = None,
-        mode: str = "fulltext",
+        mode: str | None = None,
         cancel_event=None,
         progress_callback=None,
     ):
@@ -218,8 +231,11 @@ class AppService:
             TerminologyManager,
         )
 
+        self._title_cache.pop(article_id, None)
         task = await self.tasks.latest_for_article(article_id)
         resolved_level = level or getattr(task, "polishing_level", None) or "deep"
+        # 模式跟随任务持久化值:逐段任务恢复时不得静默切到全文重写
+        resolved_mode = mode or getattr(task, "polishing_mode", None) or "fulltext"
         self.active_cancel_event = cancel_event
         manager = PolishingTaskManager(
             provider=provider,
@@ -230,7 +246,7 @@ class AppService:
             chunk_config=CC(),
             polishing_config=EC(),
             level=resolved_level,
-            mode=mode,
+            mode=resolved_mode,
         )
         return await manager.resume_polish(
             article_id, cancel_event=cancel_event, progress_callback=progress_callback
@@ -293,6 +309,7 @@ class AppService:
         return rows
 
     async def save_manual_edit(self, article_id: str, node_id: str, text: str) -> None:
+        self._title_cache.pop(article_id, None)
         doc = await self.nodes.load_document(article_id)
         if doc is None:
             return
@@ -300,7 +317,7 @@ class AppService:
         old = node.translated_content if node else None
         content = text if text.endswith("\n") else text + "\n"
         if old is not None and old != content:
-            await self.history.record(node_id, old, content, source="manual")
+            await self.history.record(article_id, node_id, old, content, source="manual")
         await self.nodes.update_many_translation(
             article_id,
             [{
@@ -320,6 +337,7 @@ class AppService:
         model_name: str,
         style: str = "professional",
     ):
+        self._title_cache.pop(article_id, None)
         doc = await self.nodes.load_document(article_id)
         if doc is None:
             raise ValueError(f"article not found: {article_id}")
@@ -353,7 +371,8 @@ class AppService:
                         old = prior.get(child.node_id)
                         if old is not None and old != child.translated_content:
                             await self.history.record(
-                                child.node_id, old, child.translated_content, source="engine"
+                                article_id, child.node_id, old, child.translated_content,
+                                source="engine",
                             )
                         updates.append({
                             "node_id": child.node_id,
@@ -364,7 +383,8 @@ class AppService:
                     old = prior.get(node_id_)
                     if old is not None and old != node.translated_content:
                         await self.history.record(
-                            node_id_, old, node.translated_content, source="engine"
+                            article_id, node_id_, old, node.translated_content,
+                            source="engine",
                         )
                     updates.append({
                         "node_id": node_id_,
@@ -418,17 +438,24 @@ class AppService:
 
     async def _display_title(self, article_id: str) -> str:
         """Best title for UI lists: translated h1 > any translated heading > stored title."""
+        cached = self._title_cache.get(article_id)
+        if cached is not None:
+            return cached
         from tech_article_translator.export.markdown_exporter import translated_title
 
         doc = await self.nodes.load_document(article_id)
+        title = ""
         if doc is not None:
             title = translated_title(doc)
-            if title and not title.startswith("!"):
-                return title[:60]
-        article = await self.articles.get(article_id)
-        if article and article.title and not article.title.startswith("!"):
-            return article.title[:60]
-        return article_id
+            if title.startswith("!"):
+                title = ""
+        if not title:
+            article = await self.articles.get(article_id)
+            if article and article.title and not article.title.startswith("!"):
+                title = article.title[:60]
+        resolved = (title[:60] if title else article_id)
+        self._title_cache[article_id] = resolved
+        return resolved
 
     async def list_tasks_with_titles(self, limit: int = 20) -> list:
         """(task, display_title) pairs for the tasks page."""
@@ -503,6 +530,7 @@ class AppService:
             original_content_hash=content_hash,
         )
         doc = self._parse(text)
+        self._title_cache.pop(article.id, None)
         manager = PolishingTaskManager(
             provider=provider,
             db=self.db,

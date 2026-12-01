@@ -66,6 +66,7 @@ class NewTranslationPage(QWidget):
         options = QFormLayout()
         self.style_combo = QComboBox()
         self.style_combo.addItems(list(STYLE_ITEMS))
+        self.style_combo.setCurrentText("专业准确")
         options.addRow("翻译风格", self.style_combo)
 
         self.provider_combo = QComboBox()
@@ -141,10 +142,24 @@ class NewTranslationPage(QWidget):
             return
 
         def factory():
-            return self.service.get_setting("export_dir", default)
+            async def _load():
+                style = await self.service.get_setting("style", None)
+                tokens = await self.service.get_setting("target_tokens", None)
+                export_dir = await self.service.get_setting("export_dir", default)
+                return style, tokens, export_dir
+            return _load()
 
-        def done(value):
-            self.output_dir_edit.setText(value or default)
+        def done(payload):
+            style, tokens, export_dir = payload
+            # 设置页保存的默认风格/分段预算作为表单初始值(用户可再改)
+            if style:
+                for label, code in STYLE_ITEMS.items():
+                    if code == style:
+                        self.style_combo.setCurrentText(label)
+                        break
+            if tokens:
+                self.target_tokens.setValue(int(tokens))
+            self.output_dir_edit.setText(export_dir or default)
 
         self.bridge.submit(factory, done, lambda _e: None)
 
@@ -205,29 +220,27 @@ class NewTranslationPage(QWidget):
         if self.selected_path:
             from pathlib import Path
 
-            raw = Path(self.selected_path).read_text(encoding="utf-8")
-            if self.selected_path.lower().endswith((".html", ".htm")):
-                from tech_article_translator.core.exceptions import TranslationAppError
-                from tech_article_translator.parsers.html_parser import html_to_markdown
-
-                try:
-                    raw = html_to_markdown(raw)
-                except TranslationAppError as error:
-                    self.notify.emit(f"HTML 导入失败:{error}")
-                    raise
-            text = raw
+            text = Path(self.selected_path).read_text(encoding="utf-8")
             source_path = self.selected_path
         else:
             text = self.paste_box.toPlainText()
             source_path = None
-        first_line = next(
-            (line.lstrip("# ").strip() for line in text.splitlines() if line.strip()),
-            "未命名文章",
+        # HTML→Markdown 可能触发数十次同步 HEAD 请求(恢复图片 CDN URL),
+        # 决不能在 UI 线程的 collect 阶段做:标记后留给后台 factory 转换
+        is_html = bool(source_path) and source_path.lower().endswith((".html", ".htm"))
+        first_line = (
+            ""
+            if is_html
+            else next(
+                (line.lstrip("# ").strip() for line in text.splitlines() if line.strip()),
+                "未命名文章",
+            )
         )
         return {
             "text": text,
             "title_hint": first_line,
             "source_path": source_path,
+            "html": is_html,
             "provider_name": self.provider_items.get(
                     self.provider_combo.currentText(), "mock"
                 ),
@@ -262,6 +275,24 @@ class NewTranslationPage(QWidget):
                 text = args["text"]
                 title = args["title_hint"]
                 source_url = url or None
+
+                if args.get("html"):
+                    from tech_article_translator.core.exceptions import TranslationAppError
+                    from tech_article_translator.parsers.html_parser import html_to_markdown
+
+                    try:
+                        text = await asyncio.to_thread(html_to_markdown, text)
+                    except TranslationAppError as error:
+                        self.notify.emit(f"HTML 导入失败:{error}")
+                        return None
+                    title = title or next(
+                        (
+                            line.lstrip("# ").strip()
+                            for line in text.splitlines()
+                            if line.strip()
+                        ),
+                        "未命名文章",
+                    )
 
                 # HTML 文件:提取原始 URL 用于查重
                 if not source_url and args["source_path"] and args["source_path"].lower().endswith((".html", ".htm")):
@@ -306,6 +337,9 @@ class NewTranslationPage(QWidget):
         def on_done(payload):
             if payload is None:
                 return
+            # HTML 输入:转换可能失败,跳页推迟到任务真正启动之后
+            if args.get("html"):
+                self.navigate.emit("tasks")
             _result, article_id = payload
             if isinstance(article_id, dict):
                 self.notify.emit(
@@ -329,7 +363,8 @@ class NewTranslationPage(QWidget):
             self.bridge.submit(export_factory, done, lambda _e: None)
 
         self.bridge.submit(factory, on_done, self._on_error)
-        self.navigate.emit("tasks")
+        if not args.get("html"):
+            self.navigate.emit("tasks")
 
     @staticmethod
     def _build_provider(provider_name: str, db_path=None):

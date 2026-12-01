@@ -285,8 +285,9 @@ def cmd_fetch(args) -> int:
         except ExtractionError as error:
             print(f"提取失败：{error}")
             return None
+        slug = article.title.replace("/", "_")[:60] or "article"
         output = Path(args.output) if args.output else (
-            AppSettings().data_dir / "articles" / (article.title.replace("/", "_")[:60] or "article") + ".md"
+            AppSettings().data_dir / "articles" / f"{slug}.md"
         )
         output = Path(str(output))
         output.parent.mkdir(parents=True, exist_ok=True)

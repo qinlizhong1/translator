@@ -127,6 +127,7 @@ class ProvidersPage(QWidget):
         self.name_edit.setText(item.get("name", ""))
         self.base_url_edit.setText(item.get("base_url", "") or "")
         self.model_edit.setText(item.get("model", "") or "")
+        self.max_tokens_spin.setValue(int(item.get("max_tokens") or 8192))
 
     def _load_selected(self, row: int) -> None:
         if 0 <= row < len(self._providers):
@@ -137,6 +138,7 @@ class ProvidersPage(QWidget):
             "name": self.name_edit.text().strip(),
             "base_url": self.base_url_edit.text().strip(),
             "model": self.model_edit.text().strip(),
+            "max_tokens": self.max_tokens_spin.value(),
         }
 
     def _save(self) -> None:
@@ -156,6 +158,7 @@ class ProvidersPage(QWidget):
                     "name": config["name"],
                     "base_url": config["base_url"],
                     "model": config["model"],
+                    "max_tokens": config["max_tokens"],
                 }
             )
             await service.set_setting("providers", providers)

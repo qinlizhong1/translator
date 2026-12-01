@@ -8,8 +8,8 @@ from tech_article_translator.ui.pages.new_translation_page import (
 )
 
 
-def build_provider_by_name(name: str):
-    return NewTranslationPage._build_provider(name)
+def build_provider_by_name(name: str, db_path=None):
+    return NewTranslationPage._build_provider(name, db_path=db_path)
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
@@ -139,6 +139,8 @@ class EditorPage(QWidget):
             key = (editor_row.chapter_id, editor_row.chapter_title)
             if key not in chapters:
                 chapters.append(key)
+        # 过滤按 chapter_id:多个无标题章节按标题会折叠到一起
+        self._chapter_keys = [chapter_id for chapter_id, _ in chapters]
         self.chapter_list.blockSignals(True)
         self.chapter_list.clear()
         self.chapter_list.addItem("全部章节")
@@ -161,20 +163,15 @@ class EditorPage(QWidget):
                 widget.show()
             return
         rows = getattr(self, "_rows_meta", [])
-        visible_chapter = None
-        chapters: list[str] = []
-        for editor_row in rows:
-            title = editor_row.chapter_title or "(无标题)"
-            if title not in chapters:
-                chapters.append(title)
-        if 0 < index <= len(chapters):
-            visible_chapter = chapters[index - 1]
+        keys = getattr(self, "_chapter_keys", [])
+        visible_chapter = keys[index - 1] if 0 < index <= len(keys) else None
         for editor_row in rows:
             widget = self.row_widgets.get(editor_row.node_id)
             if widget is None:
                 continue
-            title = editor_row.chapter_title or "(无标题)"
-            widget.setVisible(visible_chapter is None or title == visible_chapter)
+            widget.setVisible(
+                visible_chapter is None or editor_row.chapter_id == visible_chapter
+            )
 
     def _run_quality(self) -> None:
         if self.article_id is None:
@@ -233,7 +230,12 @@ class EditorPage(QWidget):
         def factory():
             async def run():
                 provider_name = await self.service.provider_hint(article_id)
-                provider = build_provider_by_name(provider_name)
+                provider = build_provider_by_name(
+                    provider_name,
+                    db_path=getattr(
+                        getattr(self.service, "db", None), "db_path", None
+                    ),
+                )
                 return await self.service.retranslate_node(
                     article_id,
                     node_id,

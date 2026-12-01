@@ -117,3 +117,51 @@ def test_csv_roundtrip_buttons(qtbot, tmp_path, monkeypatch):
     page.import_button.click()
     assert service.imported == [str(csv_path)]
     assert page.table.rowCount() == 3  # reloaded with imported entry
+
+
+class TestSaveWiring:
+    def _page(self, qtbot):
+        service = FakeService()
+        page = TerminologyPage(service, bridge=None)
+        qtbot.addWidget(page)
+        page.refresh()
+        return page, service
+
+    def test_save_button_exists_and_saves_edits(self, qtbot):
+        page, service = self._page(qtbot)
+        page.add_button.click()
+        last = page.table.rowCount() - 1
+        page.table.item(last, 0).setText("New")
+        page.table.item(last, 1).setText("新增")
+        page.save_button.click()
+        assert service.upserts and service.upserts[0][0].source_term == "New"
+
+    def test_save_reads_scope_domain_priority_columns(self, qtbot):
+        page, service = self._page(qtbot)
+        page.add_button.click()
+        last = page.table.rowCount() - 1
+        page.table.item(last, 0).setText("Cache Line")
+        page.table.item(last, 1).setText("缓存行")
+        page.table.item(last, 2).setText("domain")
+        page.table.item(last, 3).setText("arch")
+        page.table.item(last, 4).setText("5")
+        page.save_button.click()
+        entry = service.upserts[0][0]
+        assert entry.scope.value == "domain"
+        assert entry.domain == "arch"
+        assert entry.priority == 5
+
+    def test_same_source_different_scope_gets_distinct_ids(self, qtbot):
+        page, service = self._page(qtbot)
+        for scope in ("global", "domain"):
+            page.add_button.click()
+            last = page.table.rowCount() - 1
+            page.table.item(last, 0).setText("Cache")
+            page.table.item(last, 1).setText(f"译名{scope}")
+            page.table.item(last, 2).setText(scope)
+            page.table.item(last, 3).setText("arch" if scope == "domain" else "")
+        page.save_button.click()
+        entries = service.upserts[0]
+        assert len(entries) == 2
+        ids = [entry.id for entry in entries]
+        assert len(set(ids)) == 2, f"ids must be unique to avoid PK collision: {ids}"
