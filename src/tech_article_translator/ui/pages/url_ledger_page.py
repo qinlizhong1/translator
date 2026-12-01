@@ -9,11 +9,52 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
+
+
+def open_ledger_with_coteditor(ledger) -> bool:
+    """确保文件存在后用 CotEditor 打开;未安装则回退系统默认应用。
+    返回是否以 CotEditor 打开(回退时 False)。"""
+    ledger.ensure_file()
+    path = ledger.path.resolve()
+    try:
+        result = subprocess.run(
+            ["open", "-a", "CotEditor", str(path)],
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        result = None
+    if result is not None and result.returncode == 0:
+        return True
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+    return False
+
+
+def build_duplicate_box(parent, url: str):
+    box = QMessageBox(parent)
+    box.setWindowTitle("URL 已处理过")
+    box.setIcon(QMessageBox.Warning)
+    box.setText(f"此 URL 已处理过:\n{url}")
+    box.setInformativeText(
+        "如需重新翻译/润色,请先在 URL 记录文件中删除对应行,"
+        "或在弹出的编辑器里直接删除后保存。"
+    )
+    open_button = box.addButton("打开 URL 记录文件", QMessageBox.AcceptRole)
+    box.addButton("知道了", QMessageBox.RejectRole)
+    return box, open_button
+
+
+def show_duplicate_dialog(parent, url: str, ledger) -> None:
+    box, open_button = build_duplicate_box(parent, url)
+    box.exec()
+    if box.clickedButton() is open_button:
+        open_ledger_with_coteditor(ledger)
 
 
 class UrlLedgerPage(QWidget):
@@ -49,17 +90,7 @@ class UrlLedgerPage(QWidget):
 
     def open_ledger_file(self) -> None:
         """确保文件存在后用 CotEditor 打开;未安装则回退系统默认应用。"""
-        self.service.url_ledger.ensure_file()
-        try:
-            result = subprocess.run(
-                ["open", "-a", "CotEditor", str(self.ledger_path)],
-                capture_output=True,
-                timeout=10,
-            )
-        except (OSError, subprocess.SubprocessError):
-            result = None
-        if result is None or result.returncode != 0:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.ledger_path)))
+        if not open_ledger_with_coteditor(self.service.url_ledger):
             self.notify.emit("未找到 CotEditor,已改用系统默认应用打开")
 
     def showEvent(self, event):  # noqa: N802 — Qt naming

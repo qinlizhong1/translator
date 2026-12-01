@@ -170,3 +170,66 @@ class TestModelCombo:
         page.start_button.click()
         asyncio.run(bridge.submissions[-1]())
         assert service.calls[0]["model_name"] == "mock"
+
+
+class TestUrlDuplicateHint:
+    def _page(self, qtbot, dup_result):
+        class DupRecordingService(RecordingService):
+            url_ledger = None  # 弹窗已打桩,仅满足参数求值
+
+            async def check_duplicate(self, url):
+                self.checked_url = url
+                return dup_result
+
+        service = DupRecordingService()
+        bridge = FakeBridge()
+        page = PolishPage(service, bridge)
+        qtbot.addWidget(page)
+        page.url_input.setText("https://example.com/a")
+        return page, service, bridge
+
+    def test_known_url_shows_hint(self, qtbot, monkeypatch):
+        import asyncio
+
+        import tech_article_translator.ui.pages.polish_page as page_module
+
+        monkeypatch.setattr(page_module, "show_duplicate_dialog", lambda *a: None)
+        page, service, bridge = self._page(
+            qtbot, {"article_id": "https://example.com/a"}
+        )
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert "已处理过" in page.url_status_label.text()
+        assert service.checked_url == "https://example.com/a"
+
+    def test_unknown_url_clears_hint(self, qtbot):
+        import asyncio
+
+        page, _, bridge = self._page(qtbot, None)
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert page.url_status_label.text() == ""
+
+
+class TestUrlHintEdgeCases:
+    def test_stale_callback_for_old_url_is_dropped(self, qtbot, monkeypatch):
+        import tech_article_translator.ui.pages.polish_page as page_module
+
+        service = RecordingService()
+        service.url_ledger = None
+        service.check_duplicate_result = {"article_id": "x"}
+        bridge = FakeBridge()
+        page = PolishPage(service, bridge)
+        qtbot.addWidget(page)
+        page.url_input.setText("https://example.com/a")
+        popups = []
+        monkeypatch.setattr(
+            page_module, "show_duplicate_dialog",
+            lambda parent, url, ledger: popups.append(url),
+        )
+        page._render_url_hint({"article_id": "x"}, "https://example.com/a")
+        assert popups
+        page.url_input.setText("https://example.com/fresh")
+        page._render_url_hint({"article_id": "x"}, "https://example.com/a")
+        assert page.url_status_label.text() == ""
+        assert len(popups) == 1

@@ -1,6 +1,9 @@
 """New polishing page: separate from translation, default deep polish."""
 
-from PySide6.QtCore import Signal
+from tech_article_translator.ui.pages.url_ledger_page import (
+    show_duplicate_dialog,
+)
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -50,6 +53,10 @@ class PolishPage(QWidget):
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText("https://(可选,填写后优先于文件)")
         source_form.addRow("URL", self.url_input)
+        self.url_status_label = QLabel("")
+        self.url_status_label.setStyleSheet("color: #c0392b;")
+        self.url_status_label.setWordWrap(True)
+        source_form.addRow(self.url_status_label)
 
         self.paste_box = QPlainTextEdit()
         self.paste_box.setPlaceholderText("或直接粘贴中文机翻文章")
@@ -103,6 +110,12 @@ class PolishPage(QWidget):
         layout.addLayout(actions)
         layout.addStretch(1)
 
+        self._dup_popup_url = ""
+        self._url_check_timer = QTimer(self)
+        self._url_check_timer.setSingleShot(True)
+        self._url_check_timer.setInterval(400)
+        self._url_check_timer.timeout.connect(self._check_url_duplicate)
+        self.url_input.textChanged.connect(self._on_url_text_changed)
         self.setAcceptDrops(True)
         self._provider_entries: dict[str, dict] = {}
         self.provider_combo.currentTextChanged.connect(self._repopulate_model_combo)
@@ -111,6 +124,48 @@ class PolishPage(QWidget):
         self.browse_button.clicked.connect(self._browse_output_dir)
         self.start_button.clicked.connect(self._start)
         self._load_settings()
+
+    def _on_url_text_changed(self, _text: str) -> None:
+        """输入一变就清掉旧提示(旧结果对当前输入已无意义),再防抖重查。"""
+        self.url_status_label.setText("")
+        self._url_check_timer.start()
+
+    def _check_url_duplicate(self) -> None:
+        """输入停顿后即时查台账:命中给红字提示(开始时的拦截仍是权威)。"""
+        url = self.url_input.text().strip()
+        if not url:
+            self.url_status_label.setText("")
+            self._dup_popup_url = ""
+            return
+        if self.bridge is None:
+            import asyncio
+
+            hit = asyncio.run(self.service.check_duplicate(url))
+            self._render_url_hint(hit, url)
+            return
+
+        def factory():
+            return self.service.check_duplicate(url)
+
+        def done(hit, _url=url):
+            self._render_url_hint(hit, _url)
+
+        self.bridge.submit(factory, done, lambda _e: None)
+
+    def _render_url_hint(self, hit, url: str = "") -> None:
+        if url and url != self.url_input.text().strip():
+            return  # 乱序竞态:回调晚到时输入已变,过期结果直接丢弃
+        if hit:
+            self.url_status_label.setText(
+                "此 URL 已处理过;如需重跑,请先在 URL 记录文件中删除对应行"
+                "(侧边栏 URL 记录 可打开)"
+            )
+            if url != self._dup_popup_url:
+                self._dup_popup_url = url
+                show_duplicate_dialog(self, url, self.service.url_ledger)
+        else:
+            self.url_status_label.setText("")
+            self._dup_popup_url = ""
 
     def _repopulate_model_combo(self) -> None:
         from tech_article_translator.providers.factory import model_options

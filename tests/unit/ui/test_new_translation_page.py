@@ -285,3 +285,197 @@ class TestModelCombo:
         asyncio.run(bridge.submissions[-1]())
         assert captured["model"] == "deepseek-v4-pro"
         assert service.calls[0]["model_name"] == "deepseek-v4-pro"
+
+
+class TestUrlDuplicateHint:
+    def _page_with_url(self, qtbot, dup_result):
+        class DupService(FakeService):
+            url_ledger = None  # 弹窗已打桩,仅满足参数求值
+
+            async def check_duplicate(self, url):
+                self.checked_url = url
+                return dup_result
+
+        service = DupService()
+        bridge = CallbackBridge()
+        page = NewTranslationPage(service, bridge)
+        qtbot.addWidget(page)
+        page.url_input.setText("https://example.com/a")
+        return page, service, bridge
+
+    def test_known_url_shows_hint(self, qtbot, monkeypatch):
+        import asyncio
+
+        import tech_article_translator.ui.pages.new_translation_page as page_module
+
+        monkeypatch.setattr(page_module, "show_duplicate_dialog", lambda *a: None)
+        page, service, bridge = self._page_with_url(
+            qtbot, {"article_id": "https://example.com/a"}
+        )
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert "已处理过" in page.url_status_label.text()
+        assert service.checked_url == "https://example.com/a"
+
+    def test_unknown_url_clears_hint(self, qtbot):
+        import asyncio
+
+        page, _, bridge = self._page_with_url(qtbot, None)
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert page.url_status_label.text() == ""
+
+    def test_empty_url_skips_check(self, qtbot):
+        page, service, bridge = self._page_with_url(qtbot, None)
+        page.url_input.setText("")
+        before = len(bridge.submissions)
+        page._check_url_duplicate()
+        assert len(bridge.submissions) == before, "empty URL must not trigger a check"
+        assert page.url_status_label.text() == ""
+
+    def test_typing_starts_debounce_timer(self, qtbot):
+        page, _, _ = self._page_with_url(qtbot, None)
+        page.url_input.setText("https://example.com/b")
+        assert page._url_check_timer.isActive(), "textChanged must schedule a debounced check"
+
+
+class TestUrlDuplicatePopup:
+    def _page_with_url(self, qtbot, dup_result, url="https://example.com/a"):
+        class DupService(FakeService):
+            url_ledger = None  # 弹窗已打桩,仅满足参数求值
+
+            async def check_duplicate(self, url):
+                return dup_result
+
+        service = DupService()
+        bridge = CallbackBridge()
+        page = NewTranslationPage(service, bridge)
+        qtbot.addWidget(page)
+        page.url_input.setText(url)
+        return page, service, bridge
+
+    def test_hit_shows_popup_once_per_url(self, qtbot, monkeypatch):
+        import asyncio
+        import tech_article_translator.ui.pages.new_translation_page as page_module
+
+        popups = []
+        monkeypatch.setattr(
+            page_module, "show_duplicate_dialog",
+            lambda parent, url, ledger: popups.append(url),
+        )
+        page, _, bridge = self._page_with_url(
+            qtbot, {"article_id": "https://example.com/a"}
+        )
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        page._check_url_duplicate()  # 同一 URL 再查:不重复弹
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert popups == ["https://example.com/a"]
+
+    def test_no_popup_after_ledger_line_deleted(self, qtbot, monkeypatch):
+        import asyncio
+        import tech_article_translator.ui.pages.new_translation_page as page_module
+
+        state = {"dup": {"article_id": "https://example.com/a"}}
+
+        class StateService(FakeService):
+            url_ledger = None  # 弹窗已打桩,仅满足参数求值
+
+            async def check_duplicate(self, url):
+                return state["dup"]
+
+        popups = []
+        monkeypatch.setattr(
+            page_module, "show_duplicate_dialog",
+            lambda parent, url, ledger: popups.append(url),
+        )
+        service = StateService()
+        bridge = CallbackBridge()
+        page = NewTranslationPage(service, bridge)
+        qtbot.addWidget(page)
+        page.url_input.setText("https://example.com/a")
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert popups
+
+        state["dup"] = None  # 用户删行后再查
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert page.url_status_label.text() == ""
+        # 删行后又出现(例如重新完成)会再次弹
+        state["dup"] = {"article_id": "https://example.com/a"}
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert len(popups) == 2
+
+
+class TestUrlHintEdgeCases:
+    def _page(self, qtbot, dup_result):
+        class DupService(FakeService):
+            url_ledger = None
+
+            async def check_duplicate(self, url):
+                return dup_result
+
+        service = DupService()
+        bridge = CallbackBridge()
+        page = NewTranslationPage(service, bridge)
+        qtbot.addWidget(page)
+        page.url_input.setText("https://example.com/a")
+        return page, service, bridge
+
+    def test_stale_callback_for_old_url_is_dropped(self, qtbot, monkeypatch):
+        """乱序竞态:旧查询的命中结果晚到时,输入框已是别的 URL,
+        提示与弹窗都不得作用于过期结果。"""
+        popups = []
+        import tech_article_translator.ui.pages.new_translation_page as page_module
+
+        monkeypatch.setattr(
+            page_module, "show_duplicate_dialog",
+            lambda parent, url, ledger: popups.append(url),
+        )
+        page, _, _ = self._page(qtbot, {"article_id": "https://example.com/a"})
+        page._render_url_hint({"article_id": "x"}, "https://example.com/a")  # 先弹一次
+        assert popups
+
+        page.url_input.setText("https://example.com/fresh")  # 用户改输入
+        page._render_url_hint({"article_id": "x"}, "https://example.com/a")  # 旧回调晚到
+        assert page.url_status_label.text() == "", "stale hit must not touch the label"
+        assert len(popups) == 1, "stale hit must not fire a second popup"
+
+    def test_clearing_input_resets_popup_guard(self, qtbot, monkeypatch):
+        """清空输入后重输同一 URL 应再次弹窗(与删行后重查的复位行为一致)。"""
+        import asyncio
+
+        import tech_article_translator.ui.pages.new_translation_page as page_module
+
+        state = {"dup": {"article_id": "https://example.com/a"}}
+
+        class StateService(FakeService):
+            url_ledger = None
+
+            async def check_duplicate(self, url):
+                return state["dup"]
+
+        popups = []
+        monkeypatch.setattr(
+            page_module, "show_duplicate_dialog",
+            lambda parent, url, ledger: popups.append(url),
+        )
+        page = NewTranslationPage(StateService(), CallbackBridge())
+        qtbot.addWidget(page)
+        bridge = page.bridge
+
+        page.url_input.setText("https://example.com/a")
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert len(popups) == 1
+
+        page.url_input.setText("")
+        page._check_url_duplicate()  # 空输入:清提示并复位守卫
+        assert page.url_status_label.text() == ""
+
+        page.url_input.setText("https://example.com/a")
+        page._check_url_duplicate()
+        bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
+        assert len(popups) == 2, "re-typing the same URL after clearing must pop again"

@@ -101,3 +101,23 @@ class TestUrlLedgerPage:
         service.url_ledger.record("https://example.com/a")
         bridge.dones[-1](asyncio.run(bridge.submissions[-1]()))
         assert "https://example.com/a" in page.preview.toPlainText()
+
+
+class TestDuplicateDialog:
+    def test_build_duplicate_box_content(self, qtbot, tmp_path):
+        from PySide6.QtWidgets import QMessageBox
+        from tech_article_translator.ui.pages.url_ledger_page import (
+            build_duplicate_box,
+        )
+
+        service = FakeService(tmp_path)
+        bridge = FakeBridge()
+        page = UrlLedgerPage(service, bridge)
+        qtbot.addWidget(page)
+        box, open_button = build_duplicate_box(page, "https://example.com/a")
+        assert "已处理过" in box.text()
+        assert "https://example.com/a" in box.text()
+        assert box.icon() == QMessageBox.Warning
+        buttons_text = " ".join(b.text() for b in box.buttons())
+        assert "打开 URL 记录文件" in buttons_text and "知道了" in buttons_text
+        assert open_button is not None
