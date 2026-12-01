@@ -133,3 +133,37 @@ class TestUiWiring:
 
         provider = NewTranslationPage._build_provider("deepseek", db_path=db)
         assert provider.config.model == "deepseek-v4-pro"
+
+
+class TestMaxTokensOverride:
+    def test_max_tokens_reaches_provider_config(self, with_deepseek_key):
+        provider = factory.build_provider(
+            "deepseek", max_output_tokens=4096
+        )
+        assert provider.config.max_output_tokens == 4096
+
+    def test_max_tokens_absent_keeps_default(self, with_deepseek_key):
+        provider = factory.build_provider("deepseek")
+        assert provider.config.max_output_tokens == 8192
+
+    def test_max_tokens_from_settings_entry(self, tmp_path, with_deepseek_key):
+        import sqlite3
+
+        db = tmp_path / "mt.sqlite3"
+        conn = sqlite3.connect(db)
+        conn.execute(
+            "CREATE TABLE app_settings (key TEXT PRIMARY KEY, value_json TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO app_settings VALUES ('providers', ?)",
+            (
+                json.dumps(
+                    [{"name": "deepseek", "base_url": "", "model": "", "max_tokens": 2048}]
+                ),
+            ),
+        )
+        conn.commit()
+        conn.close()
+
+        provider = factory.build_provider_from_settings("deepseek", db)
+        assert provider.config.max_output_tokens == 2048

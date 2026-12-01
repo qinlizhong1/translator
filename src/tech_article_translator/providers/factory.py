@@ -10,7 +10,11 @@ import sqlite3
 
 
 def build_provider(
-    name: str, *, base_url: str | None = None, model: str | None = None
+    name: str,
+    *,
+    base_url: str | None = None,
+    model: str | None = None,
+    max_output_tokens: int | None = None,
 ):
     from tech_article_translator.core import secrets
     from tech_article_translator.core.config import ProviderConfig
@@ -35,6 +39,7 @@ def build_provider(
             update={
                 "api_base": base_url or config.api_base,
                 "model": model or config.model,
+                "max_output_tokens": max_output_tokens or config.max_output_tokens,
             }
         )
         return cls(config)
@@ -55,6 +60,7 @@ def build_provider(
             update={
                 "api_base": base_url or config.api_base,
                 "model": model or config.model,
+                "max_output_tokens": max_output_tokens or config.max_output_tokens,
             }
         )
         return _openai(config)
@@ -74,7 +80,11 @@ def build_provider(
         )
     return _openai(
         ProviderConfig(
-            name=name, api_base=base_url, api_key=api_key, model=model or name
+            name=name,
+            api_base=base_url,
+            api_key=api_key,
+            model=model or name,
+            max_output_tokens=max_output_tokens or 8192,
         )
     )
 
@@ -123,4 +133,5 @@ def build_provider_from_settings(name: str, db_path):
         name,
         base_url=entry.get("base_url") or None,
         model=entry.get("model") or None,
+        max_output_tokens=entry.get("max_tokens") or None,
     )

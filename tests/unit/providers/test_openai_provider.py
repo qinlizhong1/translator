@@ -147,3 +147,28 @@ async def test_semantic_methods_delegate_to_complete():
     assert await provider.analyze_article("分析", "u") == '{"x": 1}'
     assert await provider.summarize_context("s", "u") == '{"x": 1}'
     assert await provider.check_translation("s", "u") == '{"x": 1}'
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "status,hint",
+    [
+        (402, "余额不足"),
+        (403, "无权限"),
+        (404, "不存在"),
+    ],
+)
+async def test_account_level_client_errors_abort_as_auth(status, hint):
+    """402/403/404 是账户/模型级错误:重试永远不会成功,必须按 AUTH 中止
+    整个任务,并给用户可读的中文原因(而不是 unknown 重试 3 次)。"""
+    respx.post(URL).mock(
+        return_value=Response(
+            status,
+            json={"error": {"message": f"HTTP {status}", "type": "client_error"}},
+        )
+    )
+    provider = make_provider()
+    with pytest.raises(ProviderError) as exc_info:
+        await provider.complete("s", "u")
+    assert exc_info.value.kind == ProviderErrorKind.AUTH
+    assert hint in str(exc_info.value)

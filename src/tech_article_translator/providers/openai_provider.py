@@ -66,6 +66,21 @@ class OpenAIProvider(BaseLLMProvider):
                 raise ProviderError(ProviderErrorKind.CONTEXT_OVERFLOW, str(error)) from error
             raise ProviderError(ProviderErrorKind.INVALID_RESPONSE, str(error)) from error
         except APIStatusError as error:
+            status = (
+                getattr(error, "status_code", None)
+                or getattr(getattr(error, "response", None), "status_code", None)
+            )
+            hints = {
+                402: "账户余额不足,请充值后重试",
+                403: "无权限(Key 无效、被禁用或额度受限)",
+                404: "模型或接口不存在(检查模型名与 Base URL)",
+            }
+            if status in hints:
+                # 账户/模型级 4xx:重试不可能成功,按 AUTH 中止整个任务
+                raise ProviderError(
+                    ProviderErrorKind.AUTH,
+                    f"HTTP {status}:{hints[status]}({str(error)[:160]})",
+                ) from error
             raise ProviderError(ProviderErrorKind.UNKNOWN, str(error)) from error
 
         choice = response.choices[0]
