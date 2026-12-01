@@ -33,6 +33,13 @@ PROVIDER_ITEMS = {
 IMAGE_MODES = {"保留远程 URL": "keep", "下载到本地": "download"}
 
 
+def _model_options(provider_name: str, entries: dict) -> list[str]:
+    from tech_article_translator.providers.factory import model_options
+
+    entry = entries.get(provider_name) or {}
+    return model_options(provider_name, configured=entry.get("model", ""))
+
+
 class NewTranslationPage(QWidget):
     navigate = Signal(str)
     notify = Signal(str)
@@ -72,7 +79,12 @@ class NewTranslationPage(QWidget):
         self.provider_combo = QComboBox()
         self.provider_items = dict(PROVIDER_ITEMS)
         self.provider_combo.addItems(list(self.provider_items))
-        options.addRow("模型", self.provider_combo)
+        options.addRow("服务商", self.provider_combo)
+
+        self.model_combo = QComboBox()
+        self.model_combo.setEditable(True)
+        self.model_combo.setToolTip("同一服务商下的具体型号,可直接输入清单外的型号")
+        options.addRow("具体模型", self.model_combo)
 
         self.image_combo = QComboBox()
         self.image_combo.addItems(list(IMAGE_MODES))
@@ -100,11 +112,22 @@ class NewTranslationPage(QWidget):
         layout.addStretch(1)
 
         self.setAcceptDrops(True)
+        self._provider_entries: dict[str, dict] = {}
+        self.provider_combo.currentTextChanged.connect(self._repopulate_model_combo)
+        self._repopulate_model_combo()
         self.file_button.clicked.connect(self._pick_file)
         self.browse_button.clicked.connect(self._browse_output_dir)
         self.start_button.clicked.connect(self._start)
         self._load_default_output_dir()
         self._load_default_provider()
+
+    def _repopulate_model_combo(self) -> None:
+        name = self.provider_items.get(self.provider_combo.currentText(), "mock")
+        models = _model_options(name, self._provider_entries)
+        self.model_combo.blockSignals(True)
+        self.model_combo.clear()
+        self.model_combo.addItems(models)
+        self.model_combo.blockSignals(False)
 
     def _load_default_provider(self) -> None:
         if self.bridge is None:
@@ -121,6 +144,9 @@ class NewTranslationPage(QWidget):
         def done(payload):
             name, providers = payload
             # 自定义模型(模型配置页保存的名字)加入下拉框
+            self._provider_entries = {
+                entry.get("name", ""): entry for entry in providers or []
+            }
             for entry in providers or []:
                 entry_name = entry.get("name", "")
                 if entry_name and entry_name not in self.provider_items.values():
@@ -216,6 +242,7 @@ class NewTranslationPage(QWidget):
                 "style": STYLE_ITEMS[self.style_combo.currentText()],
                 "target_tokens": self.target_tokens.value(),
                 "image_mode": IMAGE_MODES[self.image_combo.currentText()],
+                "model": self.model_combo.currentText().strip(),
             }
         if self.selected_path:
             from pathlib import Path
@@ -247,6 +274,7 @@ class NewTranslationPage(QWidget):
             "style": STYLE_ITEMS[self.style_combo.currentText()],
             "target_tokens": self.target_tokens.value(),
             "image_mode": IMAGE_MODES[self.image_combo.currentText()],
+            "model": self.model_combo.currentText().strip(),
         }
 
     def _start(self):
@@ -257,9 +285,11 @@ class NewTranslationPage(QWidget):
         output_dir = self.output_dir_edit.text().strip()
         import asyncio
 
+        model_choice = (args.get("model") or "").strip() or None
         provider = self._build_provider(
             args["provider_name"],
             db_path=getattr(getattr(self.service, "db", None), "db_path", None),
+            model=model_choice,
         )
         url = args.get("url") or None
 
@@ -309,7 +339,7 @@ class NewTranslationPage(QWidget):
 
                 # 查重:同 URL + 同类型 + completed → 不重复处理
                 if source_url:
-                    dup = await self.service.check_duplicate(source_url, "translation")
+                    dup = await self.service.check_duplicate(source_url)
                     if dup:
                         return None, dup
 
@@ -323,7 +353,10 @@ class NewTranslationPage(QWidget):
                     source_path=args["source_path"],
                     provider=provider,
                     provider_name=args["provider_name"],
-                    model_name=getattr(provider.config, "model", args["provider_name"]),
+                    model_name=(
+                        model_choice
+                        or getattr(provider.config, "model", args["provider_name"])
+                    ),
                     style=args["style"],
                     target_tokens=args["target_tokens"],
                     source_url=source_url,
@@ -343,8 +376,8 @@ class NewTranslationPage(QWidget):
             _result, article_id = payload
             if isinstance(article_id, dict):
                 self.notify.emit(
-                    f"这篇文章已经翻译过:《{article_id.get('title', '')[:30]}》"
-                    f"(URL: {article_id.get('article_id', '')})"
+                    f"这篇文章已经处理过(URL: {article_id.get('article_id', '')});"
+                    "如需重翻,请删除 URL 记录文件中该行后重试(侧边栏 URL 记录 可打开)"
                 )
                 return
             if not output_dir:
@@ -367,8 +400,9 @@ class NewTranslationPage(QWidget):
             self.navigate.emit("tasks")
 
     @staticmethod
-    def _build_provider(provider_name: str, db_path=None):
-        """db_path:合并模型配置页保存的 base_url/model(不传则退回纯 factory)。"""
+    def _build_provider(provider_name: str, db_path=None, model=None):
+        """db_path:合并模型配置页保存的 base_url/model;model:任务页下拉
+        选中的具体型号,优先于页面保存的默认型号。"""
         from tech_article_translator.providers.factory import (
             build_provider,
             build_provider_from_settings,
@@ -379,8 +413,8 @@ class NewTranslationPage(QWidget):
 
             return MockProvider()
         if db_path is not None:
-            return build_provider_from_settings(provider_name, db_path)
-        return build_provider(provider_name)
+            return build_provider_from_settings(provider_name, db_path, model=model)
+        return build_provider(provider_name, model=model)
 
     def _on_error(self, error):
         self.notify.emit(f"翻译启动失败:{error}")

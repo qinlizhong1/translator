@@ -16,6 +16,7 @@ NAV_ITEMS = {
     "terminology": "术语管理",
     "providers": "模型配置",
     "settings": "系统设置",
+    "url_ledger": "URL 记录",
 }
 
 
@@ -27,6 +28,7 @@ def _build_page(key: str, service, bridge) -> QWidget:
     from tech_article_translator.ui.pages.settings_page import SettingsPage
     from tech_article_translator.ui.pages.tasks_page import TasksPage
     from tech_article_translator.ui.pages.terminology_page import TerminologyPage
+    from tech_article_translator.ui.pages.url_ledger_page import UrlLedgerPage
 
     from tech_article_translator.ui.pages.polish_page import PolishPage
 
@@ -39,6 +41,7 @@ def _build_page(key: str, service, bridge) -> QWidget:
         "terminology": TerminologyPage,
         "providers": ProvidersPage,
         "settings": SettingsPage,
+        "url_ledger": UrlLedgerPage,
     }
     return builders[key](service, bridge)
 
@@ -79,6 +82,8 @@ class MainWindow(QMainWindow):
             navigate = getattr(page, "navigate", None)
             if navigate is not None:
                 navigate.connect(self.switch_to)
+        # currentRowChanged 对"点击已选中项"不触发;URL 记录需要每次点击都打开
+        self.sidebar.itemClicked.connect(self._on_sidebar_clicked)
 
         from tech_article_translator.ui.pages.articles_page import ArticlesPage
 
@@ -106,6 +111,11 @@ class MainWindow(QMainWindow):
     def _on_nav_changed(self, row: int) -> None:
         if 0 <= row < len(self._page_keys):
             self.stack.setCurrentIndex(row)
+
+    def _on_sidebar_clicked(self, item) -> None:
+        row = self.sidebar.row(item)
+        if 0 <= row < len(self._page_keys) and self._page_keys[row] == "url_ledger":
+            self.stack.widget(row).open_ledger_file()
 
     def _register_page(self, key: str, widget: QWidget, title: str) -> None:
         widget.setProperty("page_title", title)

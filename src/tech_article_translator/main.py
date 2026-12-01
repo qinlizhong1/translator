@@ -356,6 +356,7 @@ async def _pipeline_body(db, args, provider, chunk_config, engine_config):
             title=_guess_title(doc),
             source_type="markdown",
             source_path=str(Path(args.input).resolve()),
+            source_url=getattr(args, "url", None),
             original_content=text,
             original_content_hash=content_hash,
         )
@@ -373,7 +374,10 @@ def _translate_persisted(args) -> int:
         await db.connect()
         try:
             await db.migrate()
-            return await _pipeline_body(db, args, provider, chunk_config, engine_config)
+            outcome = await _pipeline_body(db, args, provider, chunk_config, engine_config)
+            if outcome is not None:
+                await _record_url_ledger(db, outcome[2])
+            return outcome
         finally:
             await db.close()
 
@@ -392,6 +396,20 @@ def _translate_persisted(args) -> int:
         return export_code
     failed = sum(1 for o in result.outcomes if o.status == ChunkStatus.FAILED)
     return 0 if failed == 0 and not result.aborted_reason else 1
+
+
+async def _record_url_ledger(db, task) -> None:
+    """与 GUI 同一 URL 台账:完成的 URL 翻译留痕,重复处理前可查。"""
+    from tech_article_translator.models.task import TranslationTaskStatus
+    from tech_article_translator.resources.url_ledger import default_ledger
+    from tech_article_translator.storage.repositories.article_repo import ArticleRepository
+
+    if task.status != TranslationTaskStatus.COMPLETED:
+        return
+    article = await ArticleRepository(db).get(task.article_id)
+    if article is None or not article.source_url:
+        return
+    default_ledger().record(article.source_url)
 
 
 def _guess_title(doc) -> str:

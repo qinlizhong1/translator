@@ -236,11 +236,14 @@ class TasksPage(QWidget):
 
         def build_then_resume():
             async def run():
+                # 沿用任务记录的型号:任务开始用的 deepseek-v4-pro,
+                # 恢复时不能静默换回配置页保存的默认型号
                 provider = NewTranslationPage._build_provider(
                     task_record.provider,
                     db_path=getattr(
                         getattr(self.service, "db", None), "db_path", None
                     ),
+                    model=task_record.model or None,
                 )
                 if is_polish:
                     return await self.service.resume_polishing(

@@ -8,8 +8,8 @@ from tech_article_translator.ui.pages.new_translation_page import (
 )
 
 
-def build_provider_by_name(name: str, db_path=None):
-    return NewTranslationPage._build_provider(name, db_path=db_path)
+def build_provider_by_name(name: str, db_path=None, model=None):
+    return NewTranslationPage._build_provider(name, db_path=db_path, model=model)
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
@@ -230,11 +230,18 @@ class EditorPage(QWidget):
         def factory():
             async def run():
                 provider_name = await self.service.provider_hint(article_id)
+                model_hint = getattr(self.service, "provider_model_hint", None)
+                model = (
+                    await model_hint(article_id)
+                    if model_hint is not None
+                    else None
+                )
                 provider = build_provider_by_name(
                     provider_name,
                     db_path=getattr(
                         getattr(self.service, "db", None), "db_path", None
                     ),
+                    model=model,
                 )
                 return await self.service.retranslate_node(
                     article_id,

@@ -38,6 +38,12 @@ from tech_article_translator.translation.translation_engine import TranslationEn
 MOCK_PROVIDER = "mock"
 
 
+def _default_url_ledger():
+    from tech_article_translator.resources.url_ledger import default_ledger
+
+    return default_ledger()
+
+
 def make_mock_provider():
     from tech_article_translator.providers.mock_provider import MockProvider
 
@@ -58,8 +64,10 @@ class EditorRow:
 
 
 class AppService:
-    def __init__(self, db: Database):
+    def __init__(self, db: Database, url_ledger=None):
         self.db = db
+        # 已处理 URL 台账(data/url_history.tsv):查重权威来源,可手动编辑
+        self.url_ledger = url_ledger or _default_url_ledger()
         # 文章显示标题缓存:任务页 1s 轮询会反复取标题,而 _display_title
         # 要整篇重解析;译文变化时逐 key 失效
         self._title_cache: dict[str, str] = {}
@@ -141,19 +149,33 @@ class AppService:
             engine_config=EngineConfig(style=style, max_attempts=max_attempts),
         )
 
-    async def check_duplicate(self, source_url: str, task_type: str = "translation") -> dict | None:
-        """Returns {"article_id","title","task_id"} if this URL already has a
-        completed task of the given type, None otherwise."""
+    async def check_duplicate(self, source_url: str) -> dict | None:
+        """Returns {"article_id"} if this URL was already processed, else None.
+        台账文件是权威来源(删行即放行);只有文件尚未建立(升级前的
+        旧库)时才用 DB 兜底,避免 DB 记录压过用户的手动删除。"""
         if not source_url:
             return None
+        if self.url_ledger.contains(source_url):
+            return {"article_id": source_url}
+        if self.url_ledger.path.exists():
+            return None
         row = await self.db.fetch_one(
-            "SELECT a.id as article_id, a.title, t.id as task_id "
-            "FROM articles a JOIN translation_tasks t ON t.article_id = a.id "
-            "WHERE a.source_url = ? AND t.status = 'completed' "
-            "AND t.task_type = ? LIMIT 1",
-            (source_url, task_type),
+            "SELECT a.source_url FROM articles a "
+            "JOIN translation_tasks t ON t.article_id = a.id "
+            "WHERE a.source_url = ? AND t.status = 'completed' LIMIT 1",
+            (source_url,),
         )
-        return dict(row) if row else None
+        return {"article_id": row["source_url"]} if row else None
+
+    async def _record_url_if_completed(self, manager) -> None:
+        """任务完成时把 URL 记入台账(幂等);失败/取消不留痕。"""
+        task = getattr(manager, "last_task", None)
+        if task is None or task.status.value != "completed":
+            return
+        article = await self.articles.get(task.article_id)
+        if article is None or not article.source_url:
+            return
+        self.url_ledger.record(article.source_url)
 
     async def start_translation(
         self,
@@ -185,10 +207,12 @@ class AppService:
         manager = await self.build_manager(
             provider, provider_name, model_name, style=style, target_tokens=target_tokens
         )
-        return await manager.start(
+        result = await manager.start(
             article, doc, analysis=None, cancel_event=cancel_event,
             progress_callback=progress_callback,
         )
+        await self._record_url_if_completed(manager)
+        return result
 
     async def resume_translation(
         self,
@@ -202,14 +226,19 @@ class AppService:
     ):
         self.active_cancel_event = cancel_event
         self._title_cache.pop(article_id, None)
+        latest = await self.tasks.latest_for_article(article_id)
+        if latest is not None and latest.task_type == "polishing":
+            raise ValueError("这是润色任务,请在任务页用『恢复』(润色)继续")
         # 风格跟随任务持久化值:自然/忠实/自定义任务恢复时不得退回专业风格
         if style is None:
-            record = await self.tasks.latest_for_article(article_id)
-            style = getattr(record, "style", None) or "professional"
+            style = getattr(latest, "style", None) if latest else None
+            style = style or "professional"
         manager = await self.build_manager(provider, provider_name, model_name, style=style)
-        return await manager.resume(
+        result = await manager.resume(
             article_id, cancel_event=cancel_event, progress_callback=progress_callback
         )
+        await self._record_url_if_completed(manager)
+        return result
 
     async def resume_polishing(
         self,
@@ -233,6 +262,8 @@ class AppService:
 
         self._title_cache.pop(article_id, None)
         task = await self.tasks.latest_for_article(article_id)
+        if task is not None and task.task_type == "translation":
+            raise ValueError("这是翻译任务,请在任务页用『恢复』(翻译)继续")
         resolved_level = level or getattr(task, "polishing_level", None) or "deep"
         # 模式跟随任务持久化值:逐段任务恢复时不得静默切到全文重写
         resolved_mode = mode or getattr(task, "polishing_mode", None) or "fulltext"
@@ -248,9 +279,11 @@ class AppService:
             level=resolved_level,
             mode=resolved_mode,
         )
-        return await manager.resume_polish(
+        result = await manager.resume_polish(
             article_id, cancel_event=cancel_event, progress_callback=progress_callback
         )
+        await self._record_url_if_completed(manager)
+        return result
 
     async def cancel_task(self, task_id: str) -> None:
         task = await self.tasks.get(task_id)
@@ -543,13 +576,19 @@ class AppService:
             context_window=context_window,
             mode=mode,
         )
-        return await manager.start_polish(
+        result = await manager.start_polish(
             article, doc, cancel_event=cancel_event, progress_callback=progress_callback
         )
+        await self._record_url_if_completed(manager)
+        return result
 
     async def provider_hint(self, article_id: str) -> str:
         task = await self.tasks.latest_for_article(article_id)
         return task.provider if task else "mock"
+
+    async def provider_model_hint(self, article_id: str) -> str | None:
+        task = await self.tasks.latest_for_article(article_id)
+        return task.model if task else None
 
     async def load_chunk_summaries(self, article_id: str):
         return await self.chunks.load_for_article(article_id)
@@ -638,6 +677,14 @@ class AppService:
             task.status = prior_status or TranslationTaskStatus.COMPLETED
             await self.tasks.update(task)
         return report
+
+    async def get_url_ledger_text(self) -> str:
+        if not self.url_ledger.path.exists():
+            return (
+                "# 已处理文章 URL 记录:删除一行即可允许重新翻译/润色该 URL\n"
+                "# URL\t类型(translation/polishing)\t文章标题\t日期\n"
+            )
+        return self.url_ledger.path.read_text(encoding="utf-8")
 
     def _parse(self, text: str):
         from tech_article_translator.parsers import MarkdownParser

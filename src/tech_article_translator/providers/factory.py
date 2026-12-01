@@ -9,6 +9,15 @@ import json
 import sqlite3
 
 
+# 各服务商的常用型号:任务页"具体模型"下拉的候选(可编辑,不穷举)
+KNOWN_PROVIDER_MODELS = {
+    "openai": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"],
+    "deepseek": ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro"],
+    "glm": ["glm-4-flash", "glm-4-plus", "glm-4.5-air", "glm-4.5"],
+    "mock": ["mock"],
+}
+
+
 def build_provider(
     name: str,
     *,
@@ -126,12 +135,24 @@ def load_configured_providers(db_path) -> dict[str, dict]:
     }
 
 
-def build_provider_from_settings(name: str, db_path):
-    """build_provider merged with the 模型配置页 entry for this name."""
+def model_options(name: str, configured: str = "") -> list[str]:
+    """该服务商的可选型号:配置页保存的默认型号置顶 + 内置常用清单。"""
+    models: list[str] = []
+    if configured:
+        models.append(configured)
+    for model in KNOWN_PROVIDER_MODELS.get(name, []):
+        if model not in models:
+            models.append(model)
+    return models
+
+
+def build_provider_from_settings(name: str, db_path, model: str | None = None):
+    """build_provider merged with the 模型配置页 entry for this name.
+    显式 model(任务页下拉选择/任务记录)优先于页面保存的默认型号。"""
     entry = load_configured_providers(db_path).get(name) or {}
     return build_provider(
         name,
         base_url=entry.get("base_url") or None,
-        model=entry.get("model") or None,
+        model=model or entry.get("model") or None,
         max_output_tokens=entry.get("max_tokens") or None,
     )

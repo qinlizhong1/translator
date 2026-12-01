@@ -74,7 +74,12 @@ class PolishPage(QWidget):
 
         self.provider_combo = QComboBox()
         self.provider_combo.addItems(list(PROVIDER_ITEMS))
-        options.addRow("模型", self.provider_combo)
+        options.addRow("服务商", self.provider_combo)
+
+        self.model_combo = QComboBox()
+        self.model_combo.setEditable(True)
+        self.model_combo.setToolTip("同一服务商下的具体型号,可直接输入清单外的型号")
+        options.addRow("具体模型", self.model_combo)
 
         self.context_window = QSpinBox()
         self.context_window.setRange(1, 5)
@@ -99,14 +104,31 @@ class PolishPage(QWidget):
         layout.addStretch(1)
 
         self.setAcceptDrops(True)
+        self._provider_entries: dict[str, dict] = {}
+        self.provider_combo.currentTextChanged.connect(self._repopulate_model_combo)
+        self._repopulate_model_combo()
         self.file_button.clicked.connect(self._pick_file)
         self.browse_button.clicked.connect(self._browse_output_dir)
         self.start_button.clicked.connect(self._start)
         self._load_settings()
 
+    def _repopulate_model_combo(self) -> None:
+        from tech_article_translator.providers.factory import model_options
+
+        name = PROVIDER_ITEMS.get(self.provider_combo.currentText(), "")
+        if not name:  # 自定义模型名
+            name = self.provider_combo.currentText()
+        entry = self._provider_entries.get(name) or {}
+        models = model_options(name, configured=entry.get("model", ""))
+        self.model_combo.blockSignals(True)
+        self.model_combo.clear()
+        self.model_combo.addItems(models)
+        self.model_combo.blockSignals(False)
+
     def _load_settings(self) -> None:
         if self.bridge is None:
             self.output_dir_edit.setText("data/exports/polished")
+            self._repopulate_model_combo()
             return
 
         def factory():
@@ -114,16 +136,21 @@ class PolishPage(QWidget):
                 provider = await self.service.get_setting("default_provider", None)
                 export_dir = await self.service.get_setting("polish_export_dir", "data/exports/polished")
                 ctx = await self.service.get_setting("polish_context_window", 1)
-                return provider, export_dir, ctx
+                providers = await self.service.get_setting("providers", [])
+                return provider, export_dir, ctx, providers
             return _load()
 
         def done(payload):
-            provider, export_dir, ctx = payload
+            provider, export_dir, ctx, providers = payload
+            self._provider_entries = {
+                entry.get("name", ""): entry for entry in providers or []
+            }
             if provider:
                 for label, value in PROVIDER_ITEMS.items():
                     if value == provider:
                         self.provider_combo.setCurrentText(label)
                         break
+            self._repopulate_model_combo()
             self.output_dir_edit.setText(export_dir or "data/exports/polished")
             self.context_window.setValue(int(ctx or 1))
 
@@ -184,6 +211,7 @@ class PolishPage(QWidget):
             return
 
         provider_name = PROVIDER_ITEMS[self.provider_combo.currentText()]
+        model_choice = self.model_combo.currentText().strip() or None
         level = POLISH_LEVEL_MAP.get(self.polish_level_combo.currentText(), "deep")
         mode = POLISH_MODE_MAP.get(self.polish_mode_combo.currentText(), "fulltext")
         output_dir = self.output_dir_edit.text().strip()
@@ -191,7 +219,9 @@ class PolishPage(QWidget):
 
         from tech_article_translator.ui.pages.new_translation_page import NewTranslationPage
         provider = NewTranslationPage._build_provider(
-            provider_name, db_path=getattr(getattr(self.service, "db", None), "db_path", None)
+            provider_name,
+            db_path=getattr(getattr(self.service, "db", None), "db_path", None),
+            model=model_choice,
         )
 
         def factory():
@@ -233,7 +263,7 @@ class PolishPage(QWidget):
 
                 # 查重:同 URL + polishing + completed → 不重复处理
                 if source_url:
-                    dup = await self.service.check_duplicate(source_url, "polishing")
+                    dup = await self.service.check_duplicate(source_url)
                     if dup:
                         return dup
 
@@ -245,7 +275,10 @@ class PolishPage(QWidget):
                     text=run_text, title_hint=run_title,
                     source_path=self.selected_path,
                     provider=provider, provider_name=provider_name,
-                    model_name=getattr(provider.config, "model", provider_name),
+                    model_name=(
+                        model_choice
+                        or getattr(provider.config, "model", provider_name)
+                    ),
                     level=level,
                     context_window=context_window,
                     source_url=source_url,
@@ -263,7 +296,8 @@ class PolishPage(QWidget):
                 return
             if isinstance(article_id, dict):
                 self.notify.emit(
-                    f"这篇文章已经润色过:《{article_id.get('title', '')[:30]}》"
+                    f"这篇文章已经处理过(URL: {article_id.get('article_id', '')});"
+                    "如需重润色,请删除 URL 记录文件中该行后重试(侧边栏 URL 记录 可打开)"
                 )
                 return
             self.notify.emit("润色完成")
