@@ -189,8 +189,8 @@ async def test_rerun_records_history(db):
           "status": NodeTranslationStatus.COMPLETED}]
     )
     history = HistoryRepository(db)
-    await history.record(target.node_id, "旧译文", "新译文", source="manual")
-    entries = await history.list_for_node(target.node_id)
+    await history.record("a-tm", target.node_id, "旧译文", "新译文", source="manual")
+    entries = await history.list_for_node("a-tm", target.node_id)
     assert entries and entries[-1]["new_translation"] == "新译文"
 
 
@@ -241,3 +241,24 @@ async def test_analysis_terminology_injected_into_prompts(db):
     assert provider.users
     joined = "\n".join(provider.users)
     assert "paragraph → 段落甲" in joined  # 分析建议术语进入翻译提示词
+
+
+async def test_analysis_failure_degrades_to_contextless_translation(db):
+    """分析只是上下文增强:失败时降级继续翻译,与 CLI --no-db 路径一致,
+    而不是让整个任务 FAILED。"""
+    from tech_article_translator.core.exceptions import ProviderError, ProviderErrorKind
+
+    class AnalysisFailProvider(MockProvider):
+        async def analyze_article(self, system, user):
+            raise ProviderError(ProviderErrorKind.INVALID_RESPONSE, "analysis broken")
+
+    manager = make_manager(db, provider=AnalysisFailProvider())
+    doc = MarkdownParser().parse(TEXT)
+    result = await manager.start(make_article(), doc, analysis=None)
+
+    assert result.failed_nodes == 0
+    task = await TaskRepository(db).latest_for_article("a-tm")
+    assert task.status == TranslationTaskStatus.COMPLETED
+    stored_doc = await DocumentNodeRepository(db).load_document("a-tm")
+    translatable = [n for n in stored_doc.nodes if n.is_translatable]
+    assert all(n.translated_content for n in translatable)

@@ -112,8 +112,9 @@ class ChunkRepository:
             return 0
         statements = [
             (
-                "UPDATE translation_chunks SET status = 'pending', updated_at = ? WHERE id = ?",
-                (_now(), row["id"]),
+                "UPDATE translation_chunks SET status = 'pending', updated_at = ? "
+                "WHERE article_id = ? AND id = ?",
+                (_now(), article_id, row["id"]),
             )
             for row in rows
         ]

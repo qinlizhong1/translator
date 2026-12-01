@@ -108,9 +108,50 @@ async def test_v1_to_v2_migration_preserves_rows(tmp_path):
     database = Database(db_path)
     await database.connect()
     version = await database.migrate()
-    assert version == 3
+    assert version == 6
     row = await database.fetch_one(
         "SELECT translated_content FROM document_nodes WHERE article_id='a-old' AND id='n0001'"
     )
     assert row["translated_content"] == "译文"
     await database.close()
+
+
+async def test_reset_stale_processing_scopes_to_article(db):
+    """reset_stale_processing 的 UPDATE 必须带 article_id:chunk id 跨文章
+    重复,不带作用域会把别的文章的同号 PROCESSING chunk 一并重置。"""
+    def processing_chunk(article_id: str) -> TranslationChunk:
+        chunk = TranslationChunk(
+            chunk_id="c001",
+            article_id=article_id,
+            chapter_id="ch000",
+            sequence=1,
+            source_node_ids=["n0002"],
+            source_text=f"chunk for {article_id}",
+            segments=[TranslatableSegment(segment_id="n0002", node_id="n0002", text="x")],
+        )
+        chunk.translation_status = __import__(
+            "tech_article_translator.models", fromlist=["ChunkStatus"]
+        ).ChunkStatus.PROCESSING
+        return chunk
+
+    for article_id in ("a-1", "a-2"):
+        await ArticleRepository(db).upsert(
+            make_article(article_id, f"# T {article_id}\n\nbody\n")
+        )
+        await ChunkRepository(db).replace_for_article(
+            article_id, [processing_chunk(article_id)]
+        )
+
+    reset = await ChunkRepository(db).reset_stale_processing("a-1")
+    assert reset == 1
+    status = {
+        c.article_id: c.translation_status.value
+        for c in [
+            *(await ChunkRepository(db).load_for_article("a-1")),
+            *(await ChunkRepository(db).load_for_article("a-2")),
+        ]
+    }
+    assert status["a-1"] == "pending"
+    assert status["a-2"] == "processing", (
+        "reset_stale_processing leaked across articles: a-2 的 c001 被误重置"
+    )

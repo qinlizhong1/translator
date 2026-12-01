@@ -32,5 +32,7 @@ class TranslationTaskRecord:
     error_message: str | None = None
     task_type: str = "translation"
     polishing_level: str | None = None
+    polishing_mode: str | None = None
+    style: str | None = None
     created_at: str = ""
     updated_at: str = ""

@@ -23,8 +23,9 @@ class TaskRepository:
             """
             INSERT INTO translation_tasks (id, article_id, provider, model, status,
                 total_chunks, completed_chunks, failed_chunks, progress,
-                started_at, completed_at, error_message, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                started_at, completed_at, error_message, task_type,
+                polishing_level, polishing_mode, style, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             self._to_params(task),
         )
@@ -35,7 +36,8 @@ class TaskRepository:
             """
             UPDATE translation_tasks SET article_id=?, provider=?, model=?, status=?,
                 total_chunks=?, completed_chunks=?, failed_chunks=?, progress=?,
-                started_at=?, completed_at=?, error_message=?, updated_at=?
+                started_at=?, completed_at=?, error_message=?, task_type=?,
+                polishing_level=?, polishing_mode=?, style=?, updated_at=?
             WHERE id = ?
             """,
             (
@@ -50,6 +52,10 @@ class TaskRepository:
                 task.started_at,
                 task.completed_at,
                 task.error_message,
+                task.task_type,
+                task.polishing_level,
+                task.polishing_mode,
+                task.style,
                 task.updated_at,
                 task.id,
             ),
@@ -98,6 +104,10 @@ class TaskRepository:
             task.started_at,
             task.completed_at,
             task.error_message,
+            task.task_type,
+            task.polishing_level,
+            task.polishing_mode,
+            task.style,
             task.created_at,
             task.updated_at,
         )
@@ -119,6 +129,8 @@ class TaskRepository:
             error_message=row["error_message"],
             task_type=row.get("task_type", "translation") or "translation",
             polishing_level=row.get("polishing_level"),
+            polishing_mode=row.get("polishing_mode"),
+            style=row.get("style"),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

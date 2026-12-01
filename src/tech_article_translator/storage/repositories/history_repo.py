@@ -9,6 +9,7 @@ class HistoryRepository:
 
     async def record(
         self,
+        article_id: str,
         node_id: str,
         old_translation: str | None,
         new_translation: str,
@@ -16,10 +17,12 @@ class HistoryRepository:
     ) -> None:
         await self.db.execute(
             """
-            INSERT INTO translation_history (node_id, old_translation, new_translation, source, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO translation_history (article_id, node_id, old_translation,
+                new_translation, source, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
+                article_id,
                 node_id,
                 old_translation,
                 new_translation,
@@ -28,8 +31,9 @@ class HistoryRepository:
             ),
         )
 
-    async def list_for_node(self, node_id: str) -> list[dict]:
+    async def list_for_node(self, article_id: str, node_id: str) -> list[dict]:
         return await self.db.fetch_all(
-            "SELECT * FROM translation_history WHERE node_id = ? ORDER BY id",
-            (node_id,),
+            "SELECT * FROM translation_history WHERE article_id = ? AND node_id = ? "
+            "ORDER BY id",
+            (article_id, node_id),
         )

@@ -78,11 +78,32 @@ class TestTaskRepository:
 class TestHistoryRepository:
     async def test_record_and_list_in_order(self, db):
         repo = HistoryRepository(db)
-        await repo.record("n0002", None, "第一版", source="engine")
-        await repo.record("n0002", "第一版", "第二版", source="manual")
-        entries = await repo.list_for_node("n0002")
+        await repo.record("a-1", "n0002", None, "第一版", source="engine")
+        await repo.record("a-1", "n0002", "第一版", "第二版", source="manual")
+        entries = await repo.list_for_node("a-1", "n0002")
         assert [e["new_translation"] for e in entries] == ["第一版", "第二版"]
         assert entries[0]["source"] == "engine"
+
+    async def test_history_scoped_to_article(self, db):
+        """node_id 只在文章内唯一:历史必须按 (article_id, node_id) 隔离,
+        否则文章 a-2 的 n0002 会看到 a-1 的历史。"""
+        repo = HistoryRepository(db)
+        await ArticleRepository(db).upsert(
+            Article(
+                id="a-2",
+                title="t2",
+                source_type="markdown",
+                original_content="# T2\n",
+                original_content_hash=compute_content_hash("# T2\n"),
+            )
+        )
+        await repo.record("a-1", "n0002", None, "文章一的译文", source="engine")
+        await repo.record("a-2", "n0002", None, "文章二的译文", source="engine")
+
+        first = await repo.list_for_node("a-1", "n0002")
+        second = await repo.list_for_node("a-2", "n0002")
+        assert [e["new_translation"] for e in first] == ["文章一的译文"]
+        assert [e["new_translation"] for e in second] == ["文章二的译文"]
 
 
 class TestSettingsRepository:

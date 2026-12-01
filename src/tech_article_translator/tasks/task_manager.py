@@ -91,6 +91,7 @@ class TranslationTaskManager:
             provider=self.provider_name,
             model=self.model_name,
             status=TranslationTaskStatus.CREATED,
+            style=self.engine_config.style,
         )
         self.last_task = task
         await self.articles.upsert(article)
@@ -100,7 +101,13 @@ class TranslationTaskManager:
         if analysis is None:
             await self._set_status(task, TranslationTaskStatus.ANALYZING)
             analyzer = ArticleAnalyzer(provider=self.provider)
-            analysis = await analyzer.analyze(doc)
+            try:
+                analysis = await analyzer.analyze(doc)
+            except TranslationAppError as error:
+                # 分析只是上下文增强:降级为无摘要翻译(与 --no-db 路径、
+                # 润色管理器一致),不让整个任务失败
+                logger.warning("analysis failed, translating without context: %s", error)
+                analysis = ArticleAnalysis(article_title=article.title, summary="")
             await self.checkpoints.save_analysis(article.id, analysis)
         else:
             await self.checkpoints.save_analysis(article.id, analysis)
@@ -257,7 +264,8 @@ class TranslationTaskManager:
                     prior = prior_translations.get(node.node_id)
                     if prior is not None and prior != node.translated_content:
                         await self.history.record(
-                            node.node_id, prior, node.translated_content, source="engine"
+                            task.article_id, node.node_id, prior,
+                            node.translated_content, source="engine",
                         )
                     updates.append(
                         {

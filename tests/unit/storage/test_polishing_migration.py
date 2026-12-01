@@ -9,7 +9,7 @@ async def test_v3_adds_task_type_column(tmp_path):
     database = Database(tmp_path / "v3.sqlite3")
     await database.connect()
     version = await database.migrate()
-    assert version == 3
+    assert version == 6
 
     columns = await database.fetch_all("PRAGMA table_info(translation_tasks)")
     names = {col["name"] for col in columns}
@@ -45,7 +45,7 @@ async def test_v3_preserves_v2_data(tmp_path):
 
     database = Database(db_path)
     await database.connect()
-    assert await database.migrate() == 3
+    assert await database.migrate() == 6
     row = await database.fetch_one(
         "SELECT task_type, polishing_level FROM translation_tasks WHERE id='task-old'"
     )
@@ -58,5 +58,5 @@ async def test_v3_idempotent(tmp_path):
     database = Database(tmp_path / "idem.sqlite3")
     await database.connect()
     await database.migrate()
-    assert await database.migrate() == 3
+    assert await database.migrate() == 6
     await database.close()
