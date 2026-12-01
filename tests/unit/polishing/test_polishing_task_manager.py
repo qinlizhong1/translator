@@ -133,3 +133,79 @@ class TestResumePolish:
             (make_article().id,),
         )
         assert all(r["translation_status"] == "completed" for r in rows)
+
+
+class TestTaskStatusAccounting:
+    DOC_WITH_ENGLISH = (
+        "# 中文标题\n\n"
+        "An English only paragraph that polish must skip.\n\n"
+        "中文段落内容完整,可以正常润色处理。\n"
+    )
+
+    def _article(self):
+        content = self.DOC_WITH_ENGLISH
+        return Article(
+            id=f"p-{compute_content_hash(content)[:12]}",
+            title="中文标题",
+            source_type="paste",
+            original_content=content,
+            original_content_hash=compute_content_hash(content),
+        )
+
+    async def test_cancelled_polish_marks_task_cancelled(self, db):
+        import asyncio
+
+        manager = make_manager(db, ModeCountingProvider(), "fulltext")
+        cancel = asyncio.Event()
+        cancel.set()
+        result = await manager.start_polish(
+            self._article(),
+            MarkdownParser().parse(self.DOC_WITH_ENGLISH),
+            analysis=ArticleAnalysis(article_title="t", summary="s"),
+            cancel_event=cancel,
+        )
+        assert result.aborted_reason == "cancelled"
+        task = await manager.tasks.latest_for_article(self._article().id)
+        assert task.status.value == "cancelled", (
+            f"cancelled polish must not be COMPLETED, got {task.status.value}"
+        )
+
+    async def test_skipped_nodes_persisted_and_progress_completes(self, db):
+        from tech_article_translator.storage.repositories.node_repo import (
+            DocumentNodeRepository,
+        )
+
+        manager = make_manager(db, ModeCountingProvider(), "fulltext")
+        article = self._article()
+        await manager.start_polish(
+            article,
+            MarkdownParser().parse(self.DOC_WITH_ENGLISH),
+            analysis=ArticleAnalysis(article_title="t", summary="s"),
+        )
+        task = await manager.tasks.latest_for_article(article.id)
+        assert task.status.value == "completed"
+        assert task.progress == 1.0, (
+            f"skipped nodes must count toward progress, got {task.progress}"
+        )
+        nodes = await DocumentNodeRepository(db).load_for_article(article.id)
+        statuses = {n.node_type.value: n.translation_status.value for n in nodes}
+        assert statuses["paragraph"] == "skipped" or "skipped" in {
+            n.translation_status.value for n in nodes
+        }, f"english-only paragraph must persist as skipped, got {statuses}"
+
+
+class TestModePersistence:
+    async def test_start_polish_persists_mode_and_type(self, db):
+        manager = make_manager(db, ModeCountingProvider(), "segment")
+        article = make_article()
+        await manager.start_polish(
+            article,
+            MarkdownParser().parse(CHINESE),
+            analysis=ArticleAnalysis(article_title="t", summary="s"),
+        )
+        loaded = await manager.tasks.latest_for_article(article.id)
+        assert loaded is not None
+        assert getattr(loaded, "task_type", None) == "polishing"
+        assert loaded.polishing_mode == "segment", (
+            "mode must be persisted so resume can honor it"
+        )

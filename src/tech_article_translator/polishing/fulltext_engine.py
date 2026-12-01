@@ -4,8 +4,10 @@ in ONE call; the guard validates structure afterwards. Failures retry
 once with feedback, then fall back to the per-node engine — never worse
 than segment mode. Manually-edited batches are skipped whole."""
 
+import asyncio
 import logging
 
+from tech_article_translator.core.exceptions import ProviderError
 from tech_article_translator.models import (
     ArticleAnalysis,
     ChunkStatus,
@@ -29,6 +31,7 @@ from tech_article_translator.polishing.polishing_prompt import (
 )
 from tech_article_translator.providers.base import BaseLLMProvider
 from tech_article_translator.providers.tokens import TokenEstimator
+from tech_article_translator.tasks.retry_manager import RetryPolicy
 from tech_article_translator.translation.inline_protector import InlineProtector
 from tech_article_translator.translation.terminology_manager import TerminologyManager
 
@@ -43,12 +46,17 @@ class FulltextPolishingEngine:
         level: str = "deep",
         max_batch_tokens: int = 4000,
         retries: int = 1,
+        max_attempts: int = 3,
+        retry_backoff_base: float = 2.0,
     ) -> None:
         self.provider = provider
         self.terminology = terminology
         self.level = level
         self.max_batch_tokens = max_batch_tokens
         self.retries = retries
+        self.retry_policy = RetryPolicy(
+            max_attempts=max_attempts, backoff_base=retry_backoff_base
+        )
         self.estimator = TokenEstimator()
         self.protector = InlineProtector()
         self.prompt_manager = PolishingPromptManager()
@@ -88,6 +96,12 @@ class FulltextPolishingEngine:
         batch_input = build_batch_input(batch, self.protector)
         for node in batch_input.skipped_nodes:
             node.translation_status = NodeTranslationStatus.SKIPPED
+            outcome = PolishChunkOutcome(node.node_id, ChunkStatus.SKIPPED)
+            result.outcomes.append(outcome)
+            if on_chunk_done:
+                awaitable = on_chunk_done(node, outcome)
+                if hasattr(awaitable, "__await__"):
+                    await awaitable
         live_ids = {n.node_id for n in batch_input.live_nodes}
         skipped_ids = {n.node_id for n in batch_input.skipped_nodes}
         # 列表/表格/引用块:全文重写时按占位符透传,这里经逐段引擎补润色
@@ -139,7 +153,7 @@ class FulltextPolishingEngine:
         restored = None
         last_issues: list[str] = []
         for attempt in range(self.retries + 1):
-            raw = await self._complete(system, user)
+            raw = await self._complete_with_retry(system, user)
             raw = raw.strip()
             restoration = self._restore_with_block_masks(raw, batch_input)
             guard_result = self.guard.validate(batch_input.text, raw)
@@ -224,6 +238,25 @@ class FulltextPolishingEngine:
 
     async def _complete(self, system: str, user: str) -> str:
         return await self.provider.complete(system, user, json_mode=False)
+
+    async def _complete_with_retry(self, system: str, user: str) -> str:
+        """Provider 层错误按集中式策略重试;AUTH/CONTEXT_OVERFLOW 等中止类
+        与重试耗尽一律上抛(任务失败),不静默降级。"""
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return await self._complete(system, user)
+            except ProviderError as error:
+                decision = self.retry_policy.decide(error, attempt)
+                if decision.action != "retry":
+                    raise
+                logger.info(
+                    "fulltext batch provider error (attempt %d, retry in %.1fs): %s",
+                    attempt, decision.sleep_seconds, error,
+                )
+                if decision.sleep_seconds > 0:
+                    await asyncio.sleep(decision.sleep_seconds)
 
     def _restore_with_block_masks(self, raw: str, batch_input):
         """InlineProtector.restore 会把任何 ⟦..⟧ 视为行内占位符(包括合法的

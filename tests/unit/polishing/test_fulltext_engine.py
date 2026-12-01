@@ -1,5 +1,7 @@
 """FulltextPolishingEngine: batching orchestration, retry, fallback."""
 
+import pytest
+
 from tech_article_translator.models import (
     ArticleAnalysis,
     NodeTranslationStatus,
@@ -293,3 +295,55 @@ class TestStructuredNodePolish:
         assert provider.node_calls == 1  # 但列表补润色
         lists = [n for n in doc.top_level_nodes if n.node_type.value == "list"]
         assert lists[0].translated_content is not None
+
+
+class TestProviderRetry:
+    async def test_rate_limited_fulltext_batch_retries_then_succeeds(self):
+        from tech_article_translator.core.exceptions import ProviderError, ProviderErrorKind
+
+        class RateLimitedOnce(MockProvider):
+            def __init__(self):
+                super().__init__()
+                self.fulltext_calls = 0
+
+            async def complete(self, system, user, *, json_mode=True):
+                if FULLTEXT_MARKER in user:
+                    self.fulltext_calls += 1
+                    if self.fulltext_calls == 1:
+                        raise ProviderError(
+                            ProviderErrorKind.RATE_LIMIT, "limited", retry_after=0.0
+                        )
+                    return _extract_after(user, FULLTEXT_MARKER)
+                return _extract_after(user, NODE_MARKER)
+
+        provider = RateLimitedOnce()
+        engine = FulltextPolishingEngine(
+            provider=provider,
+            terminology=TerminologyManager(),
+            level="deep",
+            max_attempts=2,
+            retry_backoff_base=0.0,
+        )
+        doc = MarkdownParser().parse("## 章节\n\n这是需要润色的中文段落内容。\n")
+        result = await engine.polish_document(doc, make_analysis())
+        assert provider.fulltext_calls == 2
+        assert result.failed_nodes == 0
+        assert result.polished_nodes > 0
+
+    async def test_auth_error_still_aborts_whole_polish(self):
+        from tech_article_translator.core.exceptions import ProviderError, ProviderErrorKind
+
+        class AuthFail(MockProvider):
+            async def complete(self, system, user, *, json_mode=True):
+                raise ProviderError(ProviderErrorKind.AUTH, "bad key")
+
+        engine = FulltextPolishingEngine(
+            provider=AuthFail(),
+            terminology=TerminologyManager(),
+            level="deep",
+            max_attempts=3,
+            retry_backoff_base=0.0,
+        )
+        doc = MarkdownParser().parse("## 章节\n\n这是需要润色的中文段落内容。\n")
+        with pytest.raises(ProviderError):
+            await engine.polish_document(doc, make_analysis())

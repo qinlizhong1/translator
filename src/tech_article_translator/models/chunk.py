@@ -16,6 +16,7 @@ class ChunkStatus(str, Enum):
     FAILED = "failed"
     RETRYING = "retrying"
     CANCELLED = "cancelled"
+    SKIPPED = "skipped"
 
 
 class ChunkConfig(BaseModel):

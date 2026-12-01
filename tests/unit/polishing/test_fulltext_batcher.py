@@ -186,3 +186,25 @@ class TestGraftBatchOutput:
         assert by_node[heading.node_id].content == "## 润色后的标题\n"
         assert table.node_id not in by_node  # 占位符节点字节透传,无 update
         assert by_node[para.node_id].content == "段落内容甲乙丙丁(润色)。\n"
+
+
+class TestGlobalInlineRenumber:
+    def test_across_node_renumber_never_collides_with_local_ids(self):
+        """节点内 P0..Pk 重编号为全局编号时,逐 token replace 会链式污染
+        (P0→P2 之后原 P2 又被改成 P4)。必须单趟替换,占位符一一对应。"""
+        batch = FulltextBatch(
+            nodes=MarkdownParser().parse(
+                "看 `甲` 与 `乙` 两处代码。\n\n"
+                "再看 `丙` 和 `丁` 和 `戊` 和 `己` 四处代码标记。\n"
+            ).top_level_nodes
+        )
+        result = build_batch_input(batch, InlineProtector())
+
+        assert len(result.inline_placeholders) == 6
+        restoration = InlineProtector().restore(result.text, result.inline_placeholders)
+        assert restoration.ok, (
+            f"placeholder round-trip broken: missing={restoration.missing} "
+            f"altered={restoration.altered} text={result.text}"
+        )
+        assert "看 `甲` 与 `乙`" in restoration.text
+        assert "再看 `丙` 和 `丁` 和 `戊` 和 `己`" in restoration.text

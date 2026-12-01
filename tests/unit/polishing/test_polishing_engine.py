@@ -197,3 +197,33 @@ class TestCancel:
 
         assert result.aborted_reason == "cancelled"
         assert result.polished_nodes == 1  # 第一个节点完成后取消,其余不再调用
+
+
+class TestProviderRetry:
+    async def test_rate_limited_node_retries_then_succeeds(self):
+        from tech_article_translator.core.exceptions import ProviderError, ProviderErrorKind
+
+        state = {"calls": 0}
+
+        class RateLimitedOnce(PassThroughMock):
+            async def complete(self, system, user, *, json_mode=True):
+                state["calls"] += 1
+                if state["calls"] == 1:
+                    raise ProviderError(
+                        ProviderErrorKind.RATE_LIMIT, "limited", retry_after=0.0
+                    )
+                return await super().complete(system, user, json_mode=json_mode)
+
+        provider = RateLimitedOnce()
+        engine = PolishingEngine(
+            provider=provider,
+            terminology=TerminologyManager(),
+            polishing_config=EngineConfig(
+                max_attempts=2, retry_backoff_base=0.0, style="professional"
+            ),
+        )
+        doc = MarkdownParser().parse(CHINESE_DOC)
+        result = await engine.polish_document(doc, make_analysis())
+        assert state["calls"] >= 2
+        assert result.failed_nodes == 0
+        assert result.polished_nodes > 0

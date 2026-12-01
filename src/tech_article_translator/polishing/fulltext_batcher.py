@@ -100,12 +100,20 @@ def build_batch_input(batch: FulltextBatch, protector: InlineProtector) -> Batch
             skipped_nodes.append(node)
             continue
         protected = protector.protect(node.raw.rstrip("\n"))
-        renumbered = protected.protected_text
-        for token, value in protected.placeholders.items():
-            match = _PLACEHOLDER_NUM_RE.fullmatch(token)
-            new_token = f"⟦P{inline_no + int(match.group(1))}⟧"
-            renumbered = renumbered.replace(token, new_token)
-            inline_map[new_token] = value
+        # 单趟替换:逐 token str.replace 会链式污染(新编号撞上同节点内
+        # 更大的旧编号时,先替换的成果会被再次改写)
+        mapping = {
+            token: f"⟦P{inline_no + int(_PLACEHOLDER_NUM_RE.fullmatch(token).group(1))}⟧"
+            for token in protected.placeholders
+        }
+        renumbered = re.sub(
+            r"⟦P\d+⟧",
+            lambda match: mapping.get(match.group(0), match.group(0)),
+            protected.protected_text,
+        )
+        inline_map.update(
+            {new: protected.placeholders[old] for old, new in mapping.items()}
+        )
         inline_no += len(protected.placeholders)
         parts.append(renumbered)
         live_nodes.append(node)

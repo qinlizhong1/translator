@@ -148,10 +148,12 @@ class PolishingTaskManager:
             )
             for o in result.outcomes if o.status.value == "failed"
         )
-        status = (
-            TranslationTaskStatus.COMPLETED if result.failed_nodes == 0 or guard_only
-            else TranslationTaskStatus.FAILED
-        )
+        if result.aborted_reason == "cancelled":
+            status = TranslationTaskStatus.CANCELLED
+        elif result.failed_nodes == 0 or guard_only:
+            status = TranslationTaskStatus.COMPLETED
+        else:
+            status = TranslationTaskStatus.FAILED
         await self._save_task(task, status)
         return result
 
@@ -221,6 +223,16 @@ class PolishingTaskManager:
                     "status": NodeTranslationStatus.FAILED,
                 }],
             )
+        elif outcome.status.value == "skipped":
+            # 跳过状态也落库:进度计数与 resume 判定都依赖节点终态
+            await self.nodes.update_many_translation(
+                article_id,
+                [{
+                    "node_id": node.node_id,
+                    "translated_content": node.translated_content,
+                    "status": NodeTranslationStatus.SKIPPED,
+                }],
+            )
 
         if self.last_task is not None:
             task = self.last_task
@@ -247,16 +259,14 @@ class PolishingTaskManager:
 
     async def _save_task(self, task: TranslationTaskRecord, status: TranslationTaskStatus) -> None:
         task.status = status
+        task.task_type = "polishing"
+        task.polishing_level = self.level
+        task.polishing_mode = self.mode
         if not task.started_at and status == TranslationTaskStatus.TRANSLATING:
             task.started_at = datetime.now(UTC).isoformat()
         existing = await self.tasks.get(task.id)
         if existing is None:
             await self.tasks.create(task)
-            # set polishing-specific columns
-            await self.db.execute(
-                "UPDATE translation_tasks SET task_type='polishing', polishing_level=? WHERE id=?",
-                (self.level, task.id),
-            )
         else:
             await self.tasks.update(task)
 

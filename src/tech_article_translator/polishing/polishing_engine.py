@@ -5,11 +5,13 @@ context (chapter + prev polished + next original). This guarantees 1:1
 mapping between input and output, preserving structure by construction.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Callable
 
 from tech_article_translator.core.config import EngineConfig
+from tech_article_translator.core.exceptions import ProviderError
 from tech_article_translator.models import (
     ArticleAnalysis,
     ChunkStatus,
@@ -19,6 +21,7 @@ from tech_article_translator.models import (
 )
 from tech_article_translator.models import ChunkConfig
 from tech_article_translator.providers.base import BaseLLMProvider
+from tech_article_translator.tasks.retry_manager import RetryPolicy
 from tech_article_translator.translation.chunker import Chunker
 from tech_article_translator.translation.inline_protector import InlineProtector
 from tech_article_translator.translation.terminology_manager import TerminologyManager
@@ -68,6 +71,10 @@ class PolishingEngine:
         self.chunk_config = chunk_config or ChunkConfig()
         self.polishing_config = polishing_config or EngineConfig()
         self.level = level
+        self.retry_policy = RetryPolicy(
+            max_attempts=self.polishing_config.max_attempts,
+            backoff_base=self.polishing_config.retry_backoff_base,
+        )
         self.estimator = TokenEstimator()
         self.protector = InlineProtector()
         self.chunker = Chunker(self.chunk_config, self.estimator, self.protector)
@@ -120,14 +127,14 @@ class PolishingEngine:
 
             # 跳过纯英文节点(未翻译,非润色目标)
             if not _re.search(r"[一-鿿]", original_text):
-                node.translation_status = NodeTranslationStatus.SKIPPED
+                await self._emit_skipped(node, on_chunk_done, result)
                 continue
 
             # 跳过超短非 heading 节点(Medium UI 碎片:"更多的"/"听"/"53"等)
             # 这些不是正文,润色只会导致内容重复和 API 浪费
             stripped_len = len(_re.sub(r"\s|[#*\-|>`]", "", original_text))
             if node.node_type != NodeType.HEADING and stripped_len < 5:
-                node.translation_status = NodeTranslationStatus.SKIPPED
+                await self._emit_skipped(node, on_chunk_done, result)
                 continue
 
             context = self._build_context(doc, analysis, node, index, top_nodes)
@@ -136,7 +143,7 @@ class PolishingEngine:
             )
 
             try:
-                polished = await self.provider.complete(system, user, json_mode=False)
+                polished = await self._complete_with_retry(system, user)
             except Exception as error:
                 logger.warning("polish node %s failed: %s", node.node_id, error)
                 outcome = PolishChunkOutcome(
@@ -243,6 +250,35 @@ class PolishingEngine:
                     await _r
 
         return result
+
+    async def _emit_skipped(self, node, on_chunk_done, result: PolishResult) -> None:
+        """跳过也必须持久化:否则进度永远不满、节点在库里停留在 pending。"""
+        node.translation_status = NodeTranslationStatus.SKIPPED
+        outcome = PolishChunkOutcome(node.node_id, ChunkStatus.SKIPPED)
+        result.outcomes.append(outcome)
+        if on_chunk_done:
+            awaitable = on_chunk_done(node, outcome)
+            if hasattr(awaitable, "__await__"):
+                await awaitable
+
+    async def _complete_with_retry(self, system: str, user: str) -> str:
+        """Provider 层错误按集中式策略重试;中止类(AUTH/CONTEXT_OVERFLOW)
+        上抛终止任务,重试耗尽后由调用处按节点失败处理。"""
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return await self.provider.complete(system, user, json_mode=False)
+            except ProviderError as error:
+                decision = self.retry_policy.decide(error, attempt)
+                if decision.action != "retry":
+                    raise
+                logger.info(
+                    "polish node provider error (attempt %d, retry in %.1fs): %s",
+                    attempt, decision.sleep_seconds, error,
+                )
+                if decision.sleep_seconds > 0:
+                    await asyncio.sleep(decision.sleep_seconds)
 
     def _build_context(
         self,
